@@ -302,24 +302,41 @@ pub fn replace_node(mut rt: js.Runtime, parent: base.NodeId, node: base.NodeId, 
     let gone: Vec<base.NodeId> = []
     let next = rt.host.doc.at(child).next
     let prev = if before.is_some() { rt.host.doc.at(before).prev } else { rt.host.doc.at(parent).last }
-    if rt.host.doc.at(child).parent == parent {
+    // A blur handler may have put the incoming node here. Only consecutive
+    // removals at the insertion point belong to the same replacement record.
+    let attached_here = rt.host.doc.at(node).parent == parent
+    let adjacent = next == node && rt.host.doc.at(node).next == before
+    if rt.host.doc.at(child).parent == parent && (!attached_here || adjacent) {
         prev = rt.host.doc.at(child).prev
         gone.push(child)
         take_out(mut rt, child, false)
     } else if rt.host.doc.at(child).parent.is_some() {
-        // The incoming node's blur handler moved the outgoing child.
         remove_node(mut rt, child)
     }
     if recheck {
         // The original insertion point can move during blur. If insertion
         // fails, observers must still hear about the completed removal.
-        check_insert(mut rt, parent, node, before, false) catch {
+        try {
+            if rt.host.doc.at(node).parent.is_some() {
+                let _ = blur_before_removal(mut rt, node)?
+                if rt.host.doc.at(node).parent == parent && rt.host.doc.at(node).next == before {
+                    prev = rt.host.doc.at(node).prev
+                    next = before
+                    gone.push(node)
+                    take_out(mut rt, node, false)
+                } else {
+                    remove_node(mut rt, node)
+                }
+            }
+            check_insert(mut rt, parent, node, before, false)?
+        } catch {
             js.Throw { v } => {
                 if watching && !gone.is_empty() { record_children(mut rt, parent, [], gone, prev, next) }
                 fail js.Throw { v }
             }
         }
     }
+    if gone.is_empty() { return insert_node(mut rt, parent, node, before) }
     let added: Vec<base.NodeId> = []
     if rt.host.doc.nodes[node.ix].kind is .Fragment {
         added = took_children(mut rt, node)
