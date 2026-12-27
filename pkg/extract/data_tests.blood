@@ -23,6 +23,14 @@ test "title selector extracts document title text even inside head" {
     assert select(d, "{\"title\":\"title\",\"head_title\":\"head title\",\"h1\":\"h1\",\"p\":\"p\"}") == "{\"title\":\"Test Title\",\"head_title\":\"Test Title\",\"h1\":\"Heading\",\"p\":\"Paragraph\"}"
 }
 
+test "attribute fields fold ASCII case for HTML elements in HTML documents only" {
+    let d = page("<a HREF='/soup'>Soup</a><svg viewBox='0 0 10 10'></svg>")
+    let spec = r#"{"url":{"selector":"a[HREF]","attr":"HREF","absolute":true},"box":{"selector":"svg","attr":"viewBox"},"missing":{"selector":"svg","attr":"viewbox"}}"#
+    assert select(d, spec) == r#"{"url":"https://example.org/soup","box":"0 0 10 10","missing":null}"#
+    d.content_type = "application/xhtml+xml"
+    assert select(d, r#"{"url":{"selector":"a","attr":"HREF"}}"#) == r#"{"url":null}"#
+}
+
 test "data grids, spans and CSV quoting" {
     let d = page("<table><tr><th>A<th>B<tr><td rowspan=2>one<td>a,b<tr><td>&quot;ok&quot;</table>")
     assert tables(d, .None, .Json) == "[[[\"A\",\"B\"],[\"one\",\"a,b\"],[\"one\",\"\\\"ok\\\"\"]]]"

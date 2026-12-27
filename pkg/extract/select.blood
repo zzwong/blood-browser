@@ -97,7 +97,10 @@ priv fn field_value(d: dom.Document, styles: Option<view css.Styles>, n: base.No
     let key = option(v, "attr")
     let s: str = ""
     if !key.is_empty() {
-        let a = d.atoms.find(key) ?? return "null"
+        let node: view dom.Node = d.nodes[n.ix]
+        let a = if node.ns is .Html && d.is_html(node.owner) {
+            d.atoms.find(std.text.ascii_lower_str(key))
+        } else { d.atoms.find(key) } ?? return "null"
         let attr = d.attr(n, a) ?? return "null"
         s = base.own(attr)
         if enabled(v, "absolute") { s = url_value(base_of(d, ""), s) }
