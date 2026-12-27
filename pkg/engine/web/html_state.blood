@@ -48,6 +48,7 @@ pub struct FieldState {
     pub validity_bits: u32 = 0
     pub form_value: Option<js.Root> = .None
     pub modal: bool = false
+    pub dialog_order: u64 = 0
     pub changing: bool = false
     pub toggle: HtmlToggle = HtmlToggle {}
     pub return_value: str = ""

@@ -90,10 +90,9 @@ priv fn pop_attribute(mut h: Host, n: base.NodeId, name: base.Atom) {
             queue_toggle(mut h, n, false, base.NO_NODE)
         }
     }
-    if h.doc.at(n).flags & dom.F_MODAL != 0 && name == base.atom.OPEN && !h.doc.has_attr(n, name) {
-        html_flag(mut h.doc, n, dom.F_MODAL, false)
-        let i = field_ix(mut h, n)
-        h.html_api.data[i].modal = false
+    if name == base.atom.OPEN && h.doc.is_element(n, base.atom.DIALOG) {
+        if h.doc.has_attr(n, name) { dialog_connected(mut h, n) }
+        else { dialog_unlist(mut h, n) }
     }
     if h.doc.atoms.text(name) == "popovertarget" && h.html_api.fields.lookup(html_key(h, n)) is .Some(i) {
         h.html_api.data[i].pop_target = base.NO_NODE

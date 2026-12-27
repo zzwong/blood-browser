@@ -26,3 +26,20 @@ test "a click hiding its menu releases focus" {
     p.close_heap(heap)
     assert p.evaluate("document.activeElement===document.body")? == "true"
 }
+
+test "pointer: closedby any light-dismisses matched backdrop presses only" {
+    let p = input_page("<dialog id=d closedby=any style='width:200px;height:100px'><button id=in>inside</button></dialog>")?
+    defer p.close()
+    let _ = p.evaluate("d.showModal()")?
+    p.click_at(700.0, 500.0)?
+    assert p.evaluate("d.open")? == "false"
+    let _ = p.evaluate("d.setAttribute('closedby','none');d.showModal()")?
+    p.click_at(700.0, 500.0)?
+    assert p.evaluate("d.open")? == "true"
+    let _ = p.evaluate("d.close();d.setAttribute('closedby','closerequest');d.showModal()")?
+    p.click_at(700.0, 500.0)?
+    assert p.evaluate("d.open")? == "true"
+    let _ = p.evaluate("d.close();d.setAttribute('closedby','any');d.showModal()")?
+    p.click("#in")?
+    assert p.evaluate("d.open")? == "true"
+}

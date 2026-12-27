@@ -30,6 +30,7 @@ priv fn reopen(mut h: Host) {
         let n = h.doc.at(root).first
         h.doc.remove(n)
     }
+    dialogs_removed(mut h)
     forget_slots(mut h)
     h.view.sheets.clear()
     h.view.preferred = ""

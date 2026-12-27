@@ -35,6 +35,8 @@ priv struct InputState {
     mask: u16 = 0
     mods: u32 = 0
     pressed: base.NodeId = base.NO_NODE
+    /// The topmost modal whose backdrop received this primary pointerdown.
+    backdrop_press: base.NodeId = base.NO_NODE
     pop_light_down: base.NodeId = base.NO_NODE
     pop_light_primary: bool = false
     compat: bool = false

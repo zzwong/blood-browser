@@ -108,11 +108,11 @@ priv fn input_key(mut rt: js.Runtime, n: base.NodeId, text: str) -> bool {
     rt.host.events.input.keyboard_focus = true
     defer { rt.host.events.input.keyboard_focus = was_keyboard }
     if text.is_empty() { return false }
-    if n.is_some() {
-        if !can_focus(rt.host.doc, n) { return false }
-        input_focus(mut rt, n)
-    }
+    if n.is_some() && (!can_focus(rt.host.doc, n) || !modal_focusable(rt.host, active_modal(rt.host.doc), n)) { return false }
     let k = key_info(text)
+    // Focusing a targeted key's recipient may itself open a dialog.
+    if k.key != "Escape" { dialog_gesture(mut rt.host) }
+    if n.is_some() { input_focus(mut rt, n) }
     let target = key_node(rt.host)
     if key_notify(mut rt, target, "keydown", k) {
         let current = key_node(rt.host)
@@ -246,16 +246,7 @@ priv fn key_default(mut rt: js.Runtime, n: base.NodeId, k: KeyStroke) {
     if k.key == "Escape" {
         if drop_drag(mut rt) { return }
         if watcher_escape(mut rt) || pop_escape(mut rt) || escape_fullscreen(mut rt) { return }
-        let at = rt.host.doc.nodes.len()
-        while at > 0 {
-            at -= 1
-            let dlg = base.NodeId { ix: at.to_u32() }
-            if rt.host.doc.is_element(dlg, base.atom.DIALOG) && rt.host.doc.has_attr(dlg, base.atom.OPEN) && connected(rt.host.doc, dlg) {
-                let r = node_target(rt.host.doc, dlg)
-                if fire_event(mut rt, r, "cancel", false, true, false) { input_close_dialog(mut rt, dlg) }
-                break
-            }
-        }
+        dialog_escape(mut rt)
         return
     }
     let tag = base.own(html_tag(rt.host.doc, n))

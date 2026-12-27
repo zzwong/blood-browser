@@ -213,6 +213,7 @@ priv fn discover(mut h: Host, n: base.NodeId) {
         }
         _ => return
     }
+    if tag == base.atom.DIALOG && h.doc.has_attr(n, base.atom.OPEN) { dialog_connected(mut h, n) }
     if tag == base.atom.IMG || tag == base.atom.INPUT || tag == base.atom.VIDEO {
         if h.o.visuals && connected(h.doc, n) {
             // The scan also comes past what scripts made: `decide_images` has seen to that, or will.

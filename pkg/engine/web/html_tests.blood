@@ -503,3 +503,29 @@ test "HTML: rows and cells know their numbers in every part of a table" {
     check_html(mut rt, "let r = document.createElement('tr'); t.insertBefore(r, t.tBodies[1]); t.insertBefore(document.createElement('caption'), t.firstChild); t.tBodies[0].insertBefore(document.createElement('div'), t.tBodies[0].firstChild); t.tBodies[0].insertBefore(new Text(' '), t.tBodies[0].firstChild); t.append(document.createElement('tr')); $same && r.rowIndex === 3 && t.rows.length === 8")?
     check_html(mut rt, "let u = document.createElement('tr'), w = document.createElement('tbody'), x = document.createElement('tr'); w.append(document.createElement('tr'), x); u.rowIndex === -1 && u.sectionRowIndex === -1 && x.rowIndex === -1 && x.sectionRowIndex === 1 && document.createElement('td').cellIndex === -1")?
 }
+
+test "table part replacement reports removal and insertion in order" {
+    let p = input_page("<table id=t><caption><x-part></x-part></caption><thead><tr><td><x-part></x-part></td></tr></thead><tfoot><tr><td><x-part></x-part></td></tr></tfoot></table><table id=u></table>")?
+    defer p.close()
+    assert p.evaluate("""
+        (()=>{
+            const events=[];
+            customElements.define('x-part', class extends HTMLElement {
+                connectedCallback(){ events.push('in') }
+                disconnectedCallback(){ events.push('out') }
+            });
+            const observer=new MutationObserver(()=>{});
+            for(const el of [t,u]) observer.observe(el,{childList:true});
+            for(const dest of [t,u]) for(const key of ['caption','tHead','tFoot']){
+                events.length=0;
+                const part=t[key];
+                dest[key]=part;
+                const records=observer.takeRecords();
+                if(dest[key]!==part || events.join()!=='out,in' || records.length!==2) return false;
+                if(records[0].target!==t || records[0].removedNodes[0]!==part) return false;
+                if(records[1].target!==dest || records[1].addedNodes[0]!==part) return false;
+            }
+            return true;
+        })()
+        """)? == "true"
+}

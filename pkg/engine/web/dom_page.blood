@@ -4,6 +4,7 @@ namespace web
 /// Something left the tree: sheets whose element isn't in the document any more stop applying.
 pub fn Host.after_removal(mut h: Host) {
     dismiss_removed(mut h)
+    dialogs_removed(mut h)
     screen_removed(mut h)
     if !h.view.frames.is_empty() { discard_removed_frames(mut h) }
     for i in 0..h.view.sheets.len() {

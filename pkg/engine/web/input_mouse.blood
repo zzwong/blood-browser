@@ -153,6 +153,12 @@ priv fn input_up(mut rt: js.Runtime, pressed: base.NodeId, node: base.NodeId, co
 }
 
 priv fn input_click(mut rt: js.Runtime, node: base.NodeId, count: i32) {
+    dialog_gesture(mut rt.host)
+    let light = node.is_some() && rt.host.doc.at(node).flags & dom.F_MODAL != 0 && {
+        let r = bounding_rect(mut rt.host, node)
+        let p = rt.host.events.input.point
+        p.x < r.x || p.x >= r.x + r.w || p.y < r.y || p.y >= r.y + r.h
+    }
     rt.host.events.input.pop_light_primary = node.is_some()
     rt.host.events.input.pop_light_down = if node.is_some() { pop_light_target(rt, node) } else { base.NO_NODE }
     let (compat, _, _) = input_down(mut rt, node, count)
@@ -161,6 +167,9 @@ priv fn input_click(mut rt: js.Runtime, node: base.NodeId, count: i32) {
     rt.host.events.input.pop_light_down = base.NO_NODE
     pop_light_dismiss(mut rt, down, node)
     input_up(mut rt, node, node, count, compat)
+    if light && connected(rt.host.doc, node) && rt.host.doc.at(node).flags & dom.F_MODAL != 0 {
+        dialog_light_dismiss(mut rt, node)
+    }
     if node.is_none() || !connected(rt.host.doc, node) || click_disabled(rt.host.doc, node) { return }
     let _ = mouse_notify(mut rt, node, "click", count, base.NO_NODE)
     if count == 2 { let _ = mouse_notify(mut rt, node, "dblclick", 2, base.NO_NODE) }

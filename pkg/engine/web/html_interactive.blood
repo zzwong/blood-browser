@@ -68,6 +68,11 @@ pub fn HTMLDialogElement_request_close(mut rt: js.Runtime, this: base.NodeId, va
     if has_html(rt.host.doc, this, "open") && html_event(mut rt, this, "cancel", false, true) { HTMLDialogElement_close(mut rt, this, value) }
 }
 
+/// A backdrop pointer request is only allowed for closedby=any.
+priv fn dialog_light_dismiss(mut rt: js.Runtime, n: base.NodeId) {
+    if HTMLDialogElement_closed_by(rt, n) == "any" { HTMLDialogElement_request_close(mut rt, n, .None) }
+}
+
 pub fn PopoverTargetAttributes_popover_target_element(rt: js.Runtime, this: base.NodeId) -> base.NodeId {
     if !has_html(rt.host.doc, this, "popovertarget") { return base.NO_NODE }
     let id: view str = ha(rt.host.doc, this, "popovertarget")

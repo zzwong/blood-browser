@@ -119,6 +119,7 @@ priv fn focus_target(mut h: Host, n: base.NodeId) -> base.NodeId {
 priv fn focus_request(mut rt: js.Runtime, n: base.NodeId, options: FocusOptions) {
     let target = focus_target(mut rt.host, n)
     if target.is_none() || target == input_focused(rt.host) { return }
+    if !modal_focusable(rt.host, active_modal(rt.host.doc), target) { return }
     // Scripted focus hand-offs (e.g. opening and closing a modal)
     // normally retain the previous element's input modality. Editors
     // that need a keyboard still show a focus indicator.

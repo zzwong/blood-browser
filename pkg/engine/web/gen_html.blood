@@ -7269,7 +7269,7 @@ priv fn html_1454(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 priv fn html_1456(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_node(mut rt, a, web.CLS_HTML_TABLE_ELEMENT, web.CLS_HTML_TABLE_ELEMENT)?
     let ce = web.bind.ce_enter(mut rt)
-    web.HTMLTableElement_delete_caption(mut rt.host.doc, this)
+    web.HTMLTableElement_delete_caption(mut rt, this)
     web.bind.ce_leave(mut rt, ce)
     rt.ret = js.UNDEFINED
 }
@@ -7293,7 +7293,7 @@ priv fn html_1458(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 priv fn html_1460(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_node(mut rt, a, web.CLS_HTML_TABLE_ELEMENT, web.CLS_HTML_TABLE_ELEMENT)?
     let ce = web.bind.ce_enter(mut rt)
-    web.HTMLTableElement_delete_t_head(mut rt.host.doc, this)
+    web.HTMLTableElement_delete_t_head(mut rt, this)
     web.bind.ce_leave(mut rt, ce)
     rt.ret = js.UNDEFINED
 }
@@ -7317,7 +7317,7 @@ priv fn html_1462(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 priv fn html_1464(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_node(mut rt, a, web.CLS_HTML_TABLE_ELEMENT, web.CLS_HTML_TABLE_ELEMENT)?
     let ce = web.bind.ce_enter(mut rt)
-    web.HTMLTableElement_delete_t_foot(mut rt.host.doc, this)
+    web.HTMLTableElement_delete_t_foot(mut rt, this)
     web.bind.ce_leave(mut rt, ce)
     rt.ret = js.UNDEFINED
 }
