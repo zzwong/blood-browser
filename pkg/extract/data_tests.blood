@@ -42,6 +42,21 @@ test "metadata, alternate links, JSON-LD and nested microdata" {
     assert p.get("author")?.at(0)?.get("properties")?.get("name")?.at(0)?.as_str() == .Some("Sam")
 }
 
+test "microdata properties follow tree order across itemref and descendants" {
+    let d = page("<p id=a itemprop=recipeIngredient>salt</p><article itemscope itemref='b a c'><p id=c itemprop=recipeIngredient>peas</p></article><p id=b itemprop=recipeIngredient>water</p>")
+    let m = std.json.Value.parse(metadata(d))?
+    let props = m.get("microdata")?.at(0)?.get("properties")?
+    assert props.get("recipeIngredient")?.encode() == r#"["salt","peas","water"]"#
+
+    // Moving an existing node changes tree order without changing its ID.
+    let body = d.at(d.at(d.root).last).last
+    let first = d.at(body).first
+    d.append(body, first)
+    let moved = std.json.Value.parse(metadata(d))?
+    let after = moved.get("microdata")?.at(0)?.get("properties")?
+    assert after.get("recipeIngredient")?.encode() == r#"["peas","water","salt"]"#
+}
+
 test "selective reading values prose over link lists, but not a tiny teaser over the page" {
     let d = page("<main><a href='/'>Index of the available editions and all their supplements</a>:</main><section class=story>Few things are more useful in a workshop than good lighting and a solid table.</section><footer>End</footer>")
     let o = Options { main_only: true }
