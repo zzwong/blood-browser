@@ -42,6 +42,15 @@ test "metadata, alternate links, JSON-LD and nested microdata" {
     assert p.get("author")?.at(0)?.get("properties")?.get("name")?.at(0)?.as_str() == .Some("Sam")
 }
 
+test "JSON-LD script types match the MIME essence, not a substring" {
+    let d = page(r#"<script type=' application/LD+JSON ; charset=utf-8'>{"name":"Soup"}</script>
+        <script type='application/ld+json-extra'>{"name":"Suffix"}</script>
+        <script type='text/plain; note=application/ld+json'>{"name":"Parameter"}</script>
+        <script type='application/ld +json'>{"name":"Space"}</script>"#)
+    let m = std.json.Value.parse(metadata(d))?
+    assert m.get("json_ld")?.encode() == r#"[{"name":"Soup"}]"#
+}
+
 test "selective reading values prose over link lists, but not a tiny teaser over the page" {
     let d = page("<main><a href='/'>Index of the available editions and all their supplements</a>:</main><section class=story>Few things are more useful in a workshop than good lighting and a solid table.</section><footer>End</footer>")
     let o = Options { main_only: true }

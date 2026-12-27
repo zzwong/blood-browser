@@ -110,6 +110,19 @@ priv fn fallback_meta(m: Meta, key: str) -> str {
     ""
 }
 
+priv fn json_ld_type(s: [u8]) -> bool {
+    let mime: [u8] = "application/ld+json"
+    let i: u64 = 0
+    while i < s.len() && is_ws(s[i]) { i += 1 }
+    if s.len() - i < mime.len() { return false }
+    for c in mime {
+        if lower(s[i]) != c { return false }
+        i += 1
+    }
+    while i < s.len() && is_ws(s[i]) { i += 1 }
+    i == s.len() || s[i] == ';'
+}
+
 /// Document metadata includes non-rendered nodes but not disconnected nodes or template contents.
 pub fn metadata(d: dom.Document) -> str {
     metadata_at(d, d.root)
@@ -134,7 +147,7 @@ pub fn metadata_at(d: dom.Document, root: base.NodeId) -> str {
         else if a == base.atom.TITLE && m.title.is_empty() { m.title = collapse(d.text_content(n)) }
         else if a == base.atom.META { meta_field(mut m, d, n) }
         else if a == base.atom.LINK { meta_link(mut m, d, n, b) }
-        else if a == base.atom.SCRIPT && has_decl(attr_or(d, n, base.atom.TYPE), "application/ld+json") {
+        else if a == base.atom.SCRIPT && json_ld_type(attr_or(d, n, base.atom.TYPE)) {
             if (try std.json.Value.parse(d.text_content(n))).ok() is .Some(v) { m.json_ld.push(v.clone()) }
         } else if a == base.atom.TIME {
             if attr_or(d, n, base.atom.ITEMPROP) == "dateModified" { m.modified = micro_value(d, n, b) }
