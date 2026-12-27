@@ -255,6 +255,8 @@ pub fn user_down(mut rt: js.Runtime, n: base.NodeId, p: Pointer) {
     if p.pen.is_some() && !rt.host.events.input.dragging { hold(mut rt, p); pointer_target(mut rt, n, p.at, false) } else { user_move(mut rt, n, p) }
     activate(mut rt.host)
     rt.host.events.input.pressed = n
+    rt.host.events.input.pop_light_primary = p.button == 0 && n.is_some()
+    rt.host.events.input.pop_light_down = if rt.host.events.input.pop_light_primary { pop_light_target(rt, n) } else { base.NO_NODE }
     if n.is_none() { return }
     rt.host.events.input.from = p.at
     rt.host.events.input.grabbed = if p.button == 0 { draggable(rt.host.doc, n) } else { base.NO_NODE }
@@ -285,6 +287,8 @@ pub fn user_cancel_press(mut rt: js.Runtime) {
     if target.is_some() { let _ = mouse_notify(mut rt, target, "pointercancel", 0, base.NO_NODE) }
     rt.host.events.input.press = .None
     rt.host.events.input.sizing = .None
+    rt.host.events.input.pop_light_primary = false
+    rt.host.events.input.pop_light_down = base.NO_NODE
     rt.host.events.input.pressed = base.NO_NODE
     rt.host.events.input.captured = base.NO_NODE
     if from.is_some() { html_flag(mut rt.host.doc, from, dom.F_ACTIVE, false) }
@@ -297,6 +301,10 @@ pub fn user_up(mut rt: js.Runtime, n: base.NodeId, p: Pointer) {
     let still = input.dragging && input.over == n && input.point.x == p.at.x && input.point.y == p.at.y
     if !still { user_move(mut rt, n, p) }
     let from = rt.host.events.input.pressed
+    let light_down = rt.host.events.input.pop_light_down
+    let light_primary = rt.host.events.input.pop_light_primary
+    rt.host.events.input.pop_light_primary = false
+    rt.host.events.input.pop_light_down = base.NO_NODE
     rt.host.events.input.pressed = base.NO_NODE
     rt.host.events.input.sizing = .None
     if n.is_none() && from.is_none() { return }
@@ -310,6 +318,7 @@ pub fn user_up(mut rt: js.Runtime, n: base.NodeId, p: Pointer) {
     rt.host.events.input.grabbed = base.NO_NODE
     let slid = if rt.host.events.input.press is .Some(x) { x.0.node } else { base.NO_NODE }
     rt.host.events.input.press = .None
+    if light_primary && p.button == 0 { pop_light_dismiss(mut rt, light_down, n) }
     input_up(mut rt, from, n, p.count, compat)
     if slid.is_some() && connected(rt.host.doc, slid) && is_slider(rt.host.doc, slid) { input_commit(mut rt, slid) }
     // A click goes to what contains both ends of it.
@@ -318,7 +327,7 @@ pub fn user_up(mut rt: js.Runtime, n: base.NodeId, p: Pointer) {
     if on.is_none() || !connected(rt.host.doc, on) || !(rt.host.doc.at(on).kind is .Element) { return }
     let off = on
     while off.is_some() {
-        if html_tag(rt.host.doc, off) is "button" | "input" | "select" | "textarea" && rt.host.doc.has_attr(off, base.atom.DISABLED) { return }
+        if click_disabled(rt.host.doc, off) { return }
         off = rt.host.doc.at(off).parent
     }
     if p.button != 0 {
@@ -327,6 +336,7 @@ pub fn user_up(mut rt: js.Runtime, n: base.NodeId, p: Pointer) {
         return
     }
     let layers = rt.host.doc.top_layer.len()
+    if !connected(rt.host.doc, on) { return }
     let _ = mouse_notify(mut rt, on, "click", p.count, base.NO_NODE)
     if p.count > 0 && p.count % 2 == 0 && connected(rt.host.doc, on) { let _ = mouse_notify(mut rt, on, "dblclick", 2, base.NO_NODE) }
     // A click can hide its own target or put a backdrop over it.
@@ -341,6 +351,11 @@ pub fn user_up(mut rt: js.Runtime, n: base.NodeId, p: Pointer) {
 pub fn user_wheel(mut rt: js.Runtime, n: base.NodeId, p: Pointer, dx: f32, dy: f32) -> bool {
     hold(mut rt, p)
     input_wheel(mut rt, if n.is_some() { n } else { rt.host.doc.root }, p.at, base.Point { x: dx, y: dy })
+}
+
+/// Native touch panning uses the scroll default action directly; it must not emit wheel events.
+pub fn touch_scroll(mut rt: js.Runtime, n: base.NodeId, dx: f32, dy: f32) -> bool {
+    wheel_scroll(mut rt.host, if n.is_some() { n } else { rt.host.doc.root }, base.Point { x: dx, y: dy })
 }
 
 /// What a tap does once its own events are through: the mouse events that pages without touch rely on,
@@ -368,6 +383,10 @@ priv fn stroke(k: Key) -> KeyStroke {
 
 /// `raw`: what the key types comes on its own as `user_char`.
 pub fn user_key_down(mut rt: js.Runtime, k: Key, raw: bool = false) {
+    rt.host.events.input.pointer_focus = false
+    let was_keyboard = rt.host.events.input.keyboard_focus
+    rt.host.events.input.keyboard_focus = true
+    defer { rt.host.events.input.keyboard_focus = was_keyboard }
     let s = stroke(k)
     if k.key != "Escape" { activate(mut rt.host) }
     if k.code != "" {
@@ -382,6 +401,10 @@ pub fn user_key_down(mut rt: js.Runtime, k: Key, raw: bool = false) {
 
 /// The `char` step on its own.
 pub fn user_char(mut rt: js.Runtime, k: Key) {
+    rt.host.events.input.pointer_focus = false
+    let was_keyboard = rt.host.events.input.keyboard_focus
+    rt.host.events.input.keyboard_focus = true
+    defer { rt.host.events.input.keyboard_focus = was_keyboard }
     let s = stroke(k)
     if s.character == 0 { return }
     let n = key_node(rt.host)
@@ -394,6 +417,10 @@ pub fn user_char(mut rt: js.Runtime, k: Key) {
 }
 
 pub fn user_key_up(mut rt: js.Runtime, k: Key) {
+    rt.host.events.input.pointer_focus = false
+    let was_keyboard = rt.host.events.input.keyboard_focus
+    rt.host.events.input.keyboard_focus = true
+    defer { rt.host.events.input.keyboard_focus = was_keyboard }
     let s = stroke(k)
     rt.host.events.input.keys.retain { x => x != k.code }
     let up = key_node(rt.host)

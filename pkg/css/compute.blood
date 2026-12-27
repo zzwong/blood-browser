@@ -370,7 +370,10 @@ priv fn finish_box(mut b: ComputedStyle, parent: Display, root: bool, resolution
     // The resolved longhand remains visible to getComputedStyle, but
     // a non-atomic inline or display:contents cannot skip its contents.
     // Test the used display after flex/grid item blockification.
-    if b.display is .Inline | .Contents { b.content_visibility_hidden = false; b.content_visibility_auto = false }
+    if b.display is .Inline | .Contents | .Table | .InlineTable | .TableCaption {
+        b.content_visibility_hidden = false
+        b.content_visibility_auto = false
+    }
     // Such a section keeps to itself whether its contents are skipped or not: layout, paint and style.
     if b.content_visibility_auto { b.contain |= 14 }
 }

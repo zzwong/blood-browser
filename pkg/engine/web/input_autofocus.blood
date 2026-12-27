@@ -123,9 +123,16 @@ priv fn focus_request(mut rt: js.Runtime, n: base.NodeId, options: FocusOptions)
     // normally retain the previous element's input modality. Editors
     // that need a keyboard still show a focus indicator.
     let old = input_focused(rt.host)
-    let ring = old.is_none() || rt.host.doc.at(old).flags & dom.F_NO_RING == 0 ||
-        html_tag(rt.host.doc,target) is "input" | "textarea" ||
-        ElementContentEditable_is_content_editable(rt.host.doc,target)
+    let ring = if rt.host.events.input.keyboard_focus {
+        true
+    } else if old.is_some() {
+        rt.host.doc.at(old).flags & dom.F_NO_RING == 0 ||
+            focus_text_control(rt.host.doc,target) || ElementContentEditable_is_content_editable(rt.host.doc,target)
+    } else if rt.host.events.input.down || rt.host.events.input.pointer_focus {
+        focus_text_control(rt.host.doc,target) || ElementContentEditable_is_content_editable(rt.host.doc,target)
+    } else {
+        true
+    }
     input_focus_options(mut rt, target, options.focus_visible ?? ring, !options.prevent_scroll)
 }
 

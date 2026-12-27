@@ -1623,8 +1623,9 @@ priv fn dom_129(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 priv fn dom_130(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_node(mut rt, a, web.CLS_CHARACTER_DATA, web.CLS_CHARACTER_DATA_END)?
     let ce = web.bind.ce_enter(mut rt)
-    web.ChildNode_remove(mut rt, this)
+    let r = try web.ChildNode_remove(mut rt, this)
     web.bind.ce_leave(mut rt, ce)
+    r?
     rt.ret = js.UNDEFINED
 }
 
@@ -2280,8 +2281,9 @@ priv fn dom_247(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 priv fn dom_248(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_node(mut rt, a, web.CLS_DOCUMENT_TYPE, web.CLS_DOCUMENT_TYPE)?
     let ce = web.bind.ce_enter(mut rt)
-    web.ChildNode_remove(mut rt, this)
+    let r = try web.ChildNode_remove(mut rt, this)
     web.bind.ce_leave(mut rt, ce)
+    r?
     rt.ret = js.UNDEFINED
 }
 
@@ -2747,8 +2749,9 @@ priv fn dom_316(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 priv fn dom_317(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_node(mut rt, a, web.CLS_ELEMENT, web.CLS_ELEMENT_END)?
     let ce = web.bind.ce_enter(mut rt)
-    web.ChildNode_remove(mut rt, this)
+    let r = try web.ChildNode_remove(mut rt, this)
     web.bind.ce_leave(mut rt, ce)
+    r?
     rt.ret = js.UNDEFINED
 }
 

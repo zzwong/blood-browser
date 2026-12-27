@@ -80,6 +80,7 @@ pub struct Request {
     pub mode: Mode = .NoCors
     pub credentials: Credentials = .Include
     pub redirect: Redirect = .Follow
+    pub object_policy: Option<ObjectRedirectPolicy> = .None
     /// URL of the page asking, for `Referer`, `Origin`, cookies and CORS. "" for a navigation.
     pub referrer: str = ""
     /// Fetch metadata never changes the client URL used to decide CORS or cookies.

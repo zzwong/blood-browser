@@ -252,6 +252,11 @@ priv fn fn_args(v: Val) -> Vec<Val> {
 priv fn call(name: u16, move args: Vec<Val>) -> Val { Val.Fn { name, args: if args.len() == 1 { move args } else { [Val.Commas(move args)] } } }
 priv fn deg(x: f64) -> Val { Val.Dim { v: x, u: .Deg } }
 priv fn ratio(v: Val) -> Val { if v is .Dim { v: x, u: .Pct } { Val.Num(x / 100.0) } else { v.clone() } }
+/// Numbers and percentages as numbers; `None` when there is anything else, such as a `calc()`.
+priv fn ratios(vs: [Val]) -> Option<Vec<Val>> {
+    for v in vs { if !(v is .Num(_) | .Dim { u: .Pct, .. }) { return .None } }
+    .Some([ratio(v) for v in vs])
+}
 /// The general form of a transform function: `translateX(a)` is `translate(a, 0)`, and with `deep` its 3D form.
 priv fn general(v: Val, deep: bool) -> Val {
     let .Fn { name, .. } = v else { return v.clone() }
@@ -352,7 +357,10 @@ priv fn mix_pair(a: Val, b: Val, t: f64) -> Option<Val> {
         let more = general(y, false)
         return .Some(call(name, mix_all(fn_args(full), fn_args(more), t)?))
     }
-    .Some(call(name, mix_all(xs, ys, t)?))
+    if mix_all(xs, ys, t) is .Some(out) { return .Some(call(name, move out)) }
+    if !(name is kw.SCALE3D | kw.SCALEX | kw.SCALEY | kw.SCALEZ) { return .None }
+    // `50%` has to mix with the `1` of what does nothing.
+    .Some(call(name, mix_all(ratios(xs)?, ratios(ys)?, t)?))
 }
 priv fn fn_name(v: Val) -> u16 { if v is .Fn { name, .. } { name } else { 0 } }
 priv fn axis_of(a: [Val]) -> [f64; 3] {
@@ -674,4 +682,19 @@ priv fn sum_shadows(a: Val, b: Val) -> Option<Val> {
     .Some(listed(move out))
 }
 /// How far apart two values are, for paced animation and `transition` reversal: 0 when equal.
-pub fn same_value(a: Val, b: Val) -> bool { val_text(a) == val_text(b) }
+pub fn same_value(a: Val, b: Val) -> bool {
+    if val_text(a) == val_text(b) { return true }
+    let xs = functions(a)
+    let ys = functions(b)
+    if xs.is_empty() || xs.len() != ys.len() { return false }
+    for i in 0..xs.len() {
+        if xs[i] == ys[i] { continue }
+        // `scaleX(50%)` is `scaleX(0.5)`.
+        let name = fn_name(xs[i])
+        if name != fn_name(ys[i]) || !(name is kw.SCALE | kw.SCALE3D | kw.SCALEX | kw.SCALEY | kw.SCALEZ) { return false }
+        let .Some(p) = ratios(fn_args(xs[i])) else { return false }
+        let .Some(q) = ratios(fn_args(ys[i])) else { return false }
+        if p != q { return false }
+    }
+    true
+}

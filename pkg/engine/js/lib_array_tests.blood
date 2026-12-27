@@ -9,6 +9,21 @@ test "array species, constructor forwarding, sparse flatten and locale string" {
     assert rt.eval_script("[null,{toLocaleString(){return 'hi'}}].toLocaleString()===',hi'", "locale.js")? == TRUE
 }
 
+test "copyWithin moves overlapping blocks and holes after converting the indexes" {
+    verify_script("""
+        const a = Array.from({length: 600}, (_, i) => i);
+        delete a[255];
+        const same = a.copyWithin(3, 0, -3) === a;
+        const right = [a[254], 258 in a, a[259], a[599]];
+        a.copyWithin(0, 3);
+        [same, ...right, a[254], 255 in a, a[256], a[596]].join()
+        """, "true,251,false,256,596,254,false,256,596")?
+    verify_script("let a=[1,2,3]; a.copyWithin(1,0,{valueOf(){Object.defineProperty(a,0,{get(){return 7}});return 1}}); a[1]", "7")?
+    verify_script("let a=[,2,3]; Object.setPrototypeOf(a,{0:9}); Array.prototype.copyWithin.call(a,1,0,1); a[1]", "9")?
+    verify_script("let a=[1],log=''; Object.defineProperty(a,0,{get(){log+='g'},set(){log+='s'}}); a.copyWithin(0,0); log", "gs")?
+    verify_script("try{Object.freeze([1,2]).copyWithin(1,0)}catch(e){e.name}", "TypeError")?
+}
+
 test "array create rejects frozen species and reverse skips holes" {
     let rt = Runtime.new()?
     defer rt.close()

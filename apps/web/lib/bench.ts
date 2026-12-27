@@ -52,6 +52,12 @@ function measure(title: string, note: string, unit: string, values: Value[]): Me
   return { title, note, unit: 's', values: values.map((v) => ({ ...v, value: v.value === null ? null : v.value / 1000 })) };
 }
 
+// Both runners number repetitions from zero. A duplicate can hide a missing round.
+function completeRounds(indices: number[], count: number): boolean {
+  return count > 0 && indices.length === count && new Set(indices).size === count &&
+    indices.every((i) => Number.isInteger(i) && i >= 0 && i < count);
+}
+
 // A public crawl and Puppeteer script. Their clients are used unmodified, so their waits belong to that revision of them.
 const DEMO = 'eabe73fa9cf795cf48d8faaacc849489fd5bbe6e';
 interface DemoMeta { date: string; commit: string; dirty: boolean; smoke: boolean; demo: string; cpu: string; cores: number; tasks: [string, number][]; sample?: boolean }
@@ -67,7 +73,7 @@ function demo(dir: string): Group {
     if (!count) return [];
     return [measure(title.replace('#', String(count)), note, unit, engines.map((name) => {
       const mine = rows.filter((r) => r.kind === kind && r.count === count && r.name === name), good = mine.filter((r) => r.ok);
-      if (mine.length !== 3) throw new Error(`${dir}: ${kind} is incomplete for ${name}`);
+      if (!completeRounds(mine.map((r) => r.round), 3)) throw new Error(`${dir}: ${kind} is incomplete for ${name}`);
       const all = good.length === mine.length;
       return { name: names[name], ours: name === 'blood', wait: rule, value: all ? median(good.map(pick)) : null, ...(!all && { note: `Finished ${good.length} of ${mine.length} rounds, so no figure` }) };
     }))];
@@ -140,7 +146,7 @@ function speed(dir: string): Group {
 
 // Our own test pages. Gates decide which of them count: only those that look the same in every browser.
 interface FullMeta { quick: boolean; mode: string; date: string; commit: string; dirty: boolean; cpu: string; cores: number; reps: number; wait: string; sample?: boolean }
-interface FullRow { cell?: string; name?: Engine; ms?: number; perPageCpuSec?: number; pssMiB?: number; end?: string; steal?: number }
+interface FullRow { i?: number; cell?: string; name?: Engine; ms?: number; perPageCpuSec?: number; pssMiB?: number; end?: string; steal?: number }
 
 function full(dir: string): Group {
   const [first, ...rows] = lines<FullMeta & FullRow>(path.join(dir, 'raw.jsonl')), meta: FullMeta = first, end = rows.at(-1);
@@ -153,8 +159,9 @@ function full(dir: string): Group {
       name: names[name], ours: name === 'blood', wait: wait(meta.wait),
       // Every page counts the same: the median of its repetitions, then the median over pages.
       value: median(cells.map((cell) => {
-        const seen = rows.filter((r) => r.cell === cell && r.name === name).map(pick);
-        if (!seen.length || seen.some((v) => typeof v !== 'number')) throw new Error(`${dir}: ${cell} is incomplete for ${name}`);
+        const runs = rows.filter((r) => r.cell === cell && r.name === name);
+        const seen = runs.map(pick);
+        if (!completeRounds(runs.map((r) => r.i ?? NaN), meta.reps) || seen.some((v) => typeof v !== 'number')) throw new Error(`${dir}: ${cell} is incomplete for ${name}`);
         return median(seen as number[]);
       })),
     })))];

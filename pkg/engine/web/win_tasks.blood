@@ -35,6 +35,8 @@ priv fn win_run_job(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
             26 => task_turn(mut rt, rt.hidden(f, 2).as_num().to_u32()) catch { js.Throw { v } => return rt.threw(v) }
             27 => { let target = unwrap(rt, rt.hidden(f, 2)); let e = Handle { ix: unwrap(rt, rt.hidden(f, 3)).ix }; let _ = dispatch_event(mut rt, target, e, true) }
             31 => { let p = rt.hidden(f, 2); rt.resolve(p, js.UNDEFINED) }
+            33 => transition_start(mut rt, f)
+            34 | 35 => transition_settle(mut rt, id, f, result)
             28 | 29 | 32 => navigation_settled(mut rt, id, f, result)
             _ => { let entry = rt.hidden(f, 2); travel_turn(mut rt, entry) }
         }

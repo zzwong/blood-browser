@@ -879,8 +879,12 @@ SVGPatternElement includes SVGTests;
 [Exposed=Window] interface SVGFEFuncGElement : SVGComponentTransferFunctionElement {};
 [Exposed=Window] interface SVGFEFuncBElement : SVGComponentTransferFunctionElement {};
 [Exposed=Window] interface SVGFEFuncAElement : SVGComponentTransferFunctionElement {};
-// Declared animation isn't run, so its elements have no methods to start one.
-[Exposed=Window] interface SVGAnimationElement : SVGElement {};
+// Declared animation isn't run, so its elements have no methods to start one. They do say when they would begin and end.
+[Exposed=Window] interface SVGAnimationElement : SVGElement {
+  attribute EventHandler onbegin;
+  attribute EventHandler onend;
+  attribute EventHandler onrepeat;
+};
 [Exposed=Window] interface SVGAnimateElement : SVGAnimationElement {};
 [Exposed=Window] interface SVGAnimateMotionElement : SVGAnimationElement {};
 [Exposed=Window] interface SVGAnimateTransformElement : SVGAnimationElement {};

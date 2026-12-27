@@ -280,3 +280,23 @@ test "a truncated answer that holds an address needs no TCP" {
     assert l.take(cut, 0) is .Waiting
     assert l.addrs().len() == 1
 }
+
+test "timeout retries are bounded, while definitive NXDOMAIN finishes" {
+    let one = test_dns("nameserver 10.0.0.2\n", "")
+    assert one.servers.len() == 1 && one.servers[0].text() == "10.0.0.2:53"
+    let l = Lookup.new(one, "slow.example", 0, [1, 2])
+    // Two EDNS rounds are sent to the configured resolver. A timeout advances
+    // rather than ending the lookup after the first 1.5-second window.
+    let .Some((first, _, _)) = l.ask(one, 0) else { fail std.NotFound {} }
+    assert first == one.servers[0] && l.expired() is .NextTry
+    let .Some((second, _, _)) = l.ask(one, DNS_TRY_NS) else { fail std.NotFound {} }
+    assert second == one.servers[0] && l.expired() is .NextTry
+    assert l.ask(one, DNS_TRY_NS * 2) is .None
+
+    let l = Lookup.new(one, "missing.example", 0, [3, 4])
+    let .Some((server, a, aaaa)) = l.ask(one, 0) else { fail std.NotFound {} }
+    assert server == one.servers[0]
+    assert l.take(dns_error(a, 3), 0) is .Waiting
+    assert l.take(dns_error(aaaa, 3), 0) is .Done
+    assert l.addrs().is_empty()
+}

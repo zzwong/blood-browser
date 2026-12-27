@@ -110,6 +110,7 @@ pub fn Host.attr_changed(mut h: Host, n: base.NodeId, name: base.Atom) {
         return
     }
     if !attached { return }
+    if h.doc.at(n).ns is .Svg { timing_attribute(mut h, n, name) }
     if name == base.atom.HREF && tag == base.atom.BASE && h.doc.at(n).ns is .Html && h.doc.root_of(n) == h.doc.root {
         if h.view.base_node.is_none() { take_base(mut h, n) } else { find_base(mut h) }
         return
@@ -123,6 +124,12 @@ pub fn Host.attr_changed(mut h: Host, n: base.NodeId, name: base.Atom) {
     // Both setAttribute and the reflected src property come through here.
     if tag == base.atom.SCRIPT && name == base.atom.SRC && h.doc.nodes[n.ix].ns is .Html {
         if h.doc.has_attr(n, name) { queue_script(mut h, n, false) }
+        return
+    }
+    if holds_document(h.doc, n) && (name == base.atom.DATA || name == base.atom.SRC || name == base.atom.TYPE) {
+        if h.view.frames.contains(n.ix) { retire_frame(mut h, n) }
+        add_object(mut h, n)
+        if !h.view.frames.contains(n.ix) { maybe_complete(mut h) }
         return
     }
     if (tag == base.atom.IFRAME || tag == base.atom.FRAME) && (name == base.atom.SRCDOC || name == base.atom.SRC) {
@@ -200,6 +207,7 @@ priv fn discover(mut h: Host, n: base.NodeId) {
             if tag == base.atom.SVG && h.o.scripts && connected(h.doc,n) { start_svg_clock(mut h,n) }
             if tag == base.atom.STYLE && connected(h.doc, n) { add_style(mut h, n, false) }
             if tag == base.atom.USE && connected(h.doc,n) { svg_instance(mut h,n) }
+            if connected(h.doc, n) { note_timed(mut h, n) }
             if tag == base.atom.IMAGE && connected(h.doc, n) { svg_image(mut h, n) }
             return
         }
@@ -219,6 +227,8 @@ priv fn discover(mut h: Host, n: base.NodeId) {
         if h.o.styles && connected(h.doc, n) { add_link(mut h, n) }
     } else if tag == base.atom.STYLE {
         if h.o.styles && connected(h.doc, n) { add_style(mut h, n, false) }
+    } else if tag == base.atom.OBJECT || tag == base.atom.EMBED {
+        if connected(h.doc, n) { add_object(mut h, n) }
     } else if tag == base.atom.IFRAME || tag == base.atom.FRAME {
         if connected(h.doc, n) { add_frame(mut h, n) }
     } else if tag == base.atom.BASE && h.doc.root_of(n) == h.doc.root {
@@ -523,11 +533,12 @@ priv fn add_frame(mut h: Host, n: base.NodeId) {
     let depth = h.view.depth + 1
     let url: str = ""
     let text: Option<str> = .None
-    if h.doc.attr(n, base.atom.SRCDOC) is .Some(t) {
+    let object = holds_document(h.doc, n)
+    if !object && h.doc.attr(n, base.atom.SRCDOC) is .Some(t) {
         text = .Some(base.own(t))
         url = "about:srcdoc"
     } else {
-        let src: view str = attr_or_empty(h.doc, n, base.atom.SRC)
+        let src = if object { object_address(h.doc, n) } else { base.own(attr_or_empty(h.doc, n, base.atom.SRC)) }
         if src.trim_view().is_empty() {
             text = .Some("")
             url = "about:blank"
@@ -552,7 +563,7 @@ priv fn add_frame(mut h: Host, n: base.NodeId) {
         url = "about:blank"
     }
     let refused = ""
-    if text is .None && !csp_url(mut h, "frame-src", url, n, true, false) { refused = url; text = .Some(""); url = "about:blank" }
+    if text is .None && !object && !csp_url(mut h, "frame-src", url, n, true, false) { refused = url; text = .Some(""); url = "about:blank" }
     let size = base.Size { w: number_attr(h.doc, n, base.atom.WIDTH, 300.0), h: number_attr(h.doc, n, base.atom.HEIGHT, 150.0) }
     let v = View.new(h.o, size)
     frame_sandbox(mut v, h.view, h.doc, n)

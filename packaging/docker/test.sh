@@ -17,6 +17,13 @@ trap cleanup EXIT
 run() { docker run --rm $platform "$image" "$@"; }
 
 check 'version' sh -c "docker run --rm $platform $image version | grep -qx 'blood-browser [0-9.]*'"
+version_flag() {
+    expected=$(run version) || return 1
+    actual=$(run "$1" 2>&1) || return 1
+    test "$actual" = "$expected"
+}
+check '--version matches version without server output' version_flag --version
+check '-V matches version without server output' version_flag -V
 check 'docker run --rm IMAGE html example.com' sh -c "docker run --rm $platform $image html example.com | grep -q '<title>Example Domain</title>'"
 check 'screenshot to stdout is a PNG' sh -c "docker run --rm $platform $image screenshot --html '<h1>Hi</h1>' -o - | head -c 8 | od -An -tx1 | tr -d ' \n' | grep -qx 89504e470d0a1a0a"
 check 'exit status comes through (bad host: 4)' sh -c "docker run --rm $platform $image html nonexistent.invalid; test \$? -eq 4"

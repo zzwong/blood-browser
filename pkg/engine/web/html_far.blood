@@ -188,3 +188,42 @@ priv fn far_event(mut rt: js.Runtime, a: js.Args, cls: u16) -> js.Value fails { 
     }
     js.Value.bool(ok)
 }
+
+/// Whether a signal of another frame has aborted; `None` for anything else.
+priv fn far_aborted(rt: js.Runtime, v: js.Value) -> Option<bool> {
+    let to = far_ref(rt, v)?
+    if to.1.cls < CLS_ABORT_SIGNAL || to.1.cls > CLS_ABORT_SIGNAL_END || !frame_access(rt.host, rt.host.at, to.0) { return .None }
+    let pos = rt.host.html_api.bridge.positions[frame_view(rt.host, to.0).scripts.realm]
+    .Some(AbortSignal_aborted(rt.peer_heaps[pos], Handle { ix: to.1.ix }))
+}
+
+/// Take away what listens in other frames with `signal`, which aborts here. They know it by a stand-in.
+priv fn far_unlisten(mut rt: js.Runtime, signal: js.Value) {
+    if rt.peer_heaps.is_empty_linear() { return }
+    // Their lists can't be edited in place. No script runs until they are back.
+    let peers = Vec.new_linear<js.Runtime>()
+    frame_exchange(mut peers, mut rt.peer_heaps)
+    for d in 0u32..rt.host.documents() {
+        if d == rt.host.at { continue }
+        let realm = frame_view(rt.host, d).scripts.realm
+        let pos = if realm < rt.host.html_api.bridge.positions.len() { rt.host.html_api.bridge.positions[realm] } else { NO_SLOT }
+        if pos < peers.len_linear() { unlisten(mut peers[pos].host.events, rt.host, d, signal) }
+    }
+    frame_exchange(mut rt.peer_heaps, mut peers)
+    peers.drain_with { move peer => peer.close() }
+}
+
+/// Take away what listens in `s`, the events of document `d`, with `signal` of the document of `h`.
+priv fn unlisten(mut s: Events, h: Host, d: u32, signal: js.Value) {
+    for i in 0..s.lists.len() {
+        let any = false
+        for k in 0..s.lists[i].len() {
+            let v = s.lists[i][k].signal
+            if !v.is_object() { continue }
+            let .Some(at) = h.html_api.bridge.wrappers.lookup(peer_key(d, v.ix())) else { continue }
+            let r = h.html_api.bridge.refs[at]
+            if r.doc == h.at && r.ix == signal.ix() { s.lists[i][k].removed = true; any = true }
+        }
+        if any && s.depth == 0 { s.lists[i].retain { l => !l.removed } }
+    }
+}

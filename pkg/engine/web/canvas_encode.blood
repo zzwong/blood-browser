@@ -16,6 +16,12 @@ priv fn cv_encode(mut rt: js.Runtime, move src: ImageBitmap, mime: str, quality:
     }
     if kind == "image/webp" {
         paint.unpremultiply(mut bm.px)
+        // Preserve lossless output for maximum quality, omitted/invalid
+        // quality, and sizes outside the lossy keyframe format.
+        if quality >= 0.0 && quality < 1.0 {
+            let lossy = vp8.encode(bm.px,bm.w,bm.h,(quality*100.0).round().to_u32())
+            if !lossy.is_empty() { return Blob { mime:"image/webp",data:move lossy } }
+        }
         let bytes = image.webp_encode(image.Image { w:bm.w,h:bm.h,pixels:move bm.px }) ?? []
         return Blob { mime:"image/webp",data:move bytes }
     }

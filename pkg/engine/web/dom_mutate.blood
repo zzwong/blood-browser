@@ -187,6 +187,22 @@ priv fn children_changed(mut rt: js.Runtime, parent: base.NodeId) {
 /// "Remove": take `n` out of its parent, which it has.
 pub fn remove_node(mut rt: js.Runtime, n: base.NodeId) { take_out(mut rt, n, true) }
 
+/// A removed modal must not keep the top layer alive if it is later reinserted.
+priv fn clear_detached_modals(mut h: Host) {
+    if h.doc.top_layer.is_empty() { return }
+    // Collect before changing the top layer. A removed shadow host can
+    // contain a modal even though it is outside the light DOM subtree.
+    let removed: Vec<base.NodeId> = []
+    for id in h.doc.top_layer.keys_view() {
+        let at = base.NodeId { ix: id }
+        if h.doc.at(at).flags & dom.F_MODAL != 0 && !connected(h.doc, at) { removed.push(at) }
+    }
+    for at in removed {
+        html_flag(mut h.doc, at, dom.F_MODAL, false)
+        if h.html_api.fields.get_view(html_key(h, at)) is .Some(i) { h.html_api.data[i.to_owned()].modal = false }
+    }
+}
+
 priv fn take_out(mut rt: js.Runtime, n: base.NodeId, record: bool) {
     if registry_of(rt.host, n) == NO_SLOT && template_content(rt.host, rt.host.doc.root_of(n)) { left_template(mut rt.host, n) }
     let parent = rt.host.doc.at(n).parent
@@ -199,6 +215,7 @@ priv fn take_out(mut rt: js.Runtime, n: base.NodeId, record: bool) {
     let connected = custom && rt.host.doc.is_connected(n)
     let slot = if rt.host.doc.shadows > 0 { slot_of(rt.host, n) } else { base.NO_NODE }
     rt.host.doc.remove(n)
+    clear_detached_modals(mut rt.host)
     if rt.host.doc.shadows > 0 { slots_removed(mut rt, parent, n, slot) }
     if connected { custom_removed(mut rt, n) }
     if !rt.host.dom.form_customs.is_empty() { check_forms(mut rt) }
@@ -237,6 +254,7 @@ priv fn remove_children(mut rt: js.Runtime, parent: base.NodeId) -> Vec<base.Nod
     let slow = s.live_ranges > 0 || s.live_iterators > 0 || rt.host.doc.shadows > 0 || s.custom.active() || s.watched.len() > 0
     if !slow {
         let list = rt.host.doc.take_children(parent)
+        clear_detached_modals(mut rt.host)
         rt.host.after_removal()
         return list
     }

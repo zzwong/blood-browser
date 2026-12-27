@@ -94,6 +94,7 @@ pub fn Page.wait_for_text(mut p: Page, text: str, timeout_ms: u64) fails { LoadE
 }
 
 priv fn input_scroll_to(mut v: View, x: f32, y: f32) {
+    v.scroll_pending = .None
     v.scroll.x = v.tree.clamp_scroll_x(0,x,v.tree.page.w - v.size.w)
     v.scroll.y = std.f32.max(0.0, std.f32.min(y, v.tree.page.h - v.size.h))
     v.tree.repin(v.scroll)

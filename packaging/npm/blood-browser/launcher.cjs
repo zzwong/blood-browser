@@ -91,7 +91,8 @@ function program() {
 
 // When the program can't start at all, the system tells us why with a code, not a message of its own.
 function explain(error, bin) {
-  if (process.platform === 'linux' && error.code === 'ENOENT' && fs.existsSync(bin)) {
+  if (error.code === 'ENOENT' && !fs.existsSync(bin)) fail(bin + ' is missing. Reinstall ' + SCOPE + '.');
+  if (process.platform === 'linux' && error.code === 'ENOENT') {
     // The program exists but its loader doesn't: an unusual libc.
     fail('this system has no glibc loader for the program. It needs glibc ' + MIN_GLIBC + ' or later (' + MIN_GLIBC_SYSTEMS + ').');
   }
@@ -130,6 +131,8 @@ const managed = Boolean(process.env.npm_config_user_agent || process.env.npm_lif
 if (process.platform !== 'win32' && typeof process.execve === 'function' && !managed) {
   // Become the program: no Node process stays in between.
   try {
+    // Node can abort on execve failure before the catch runs. Diagnose missing files and lost execute bits first.
+    fs.accessSync(bin, fs.constants.X_OK);
     process.execve(bin, [bin, ...args], process.env);
   } catch (error) {
     explain(error, bin);

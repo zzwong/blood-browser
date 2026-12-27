@@ -64,6 +64,14 @@ try {
   assert.match((await job(page('requestAnimationFrame(()=>setTimeout(()=>node.textContent="frame",70))'))).content,/frame/);
   const stages = page('setTimeout(()=>{node.textContent="mounting";setTimeout(()=>fetch("/second").then(r=>r.text()).then(t=>node.textContent=t),130)},120)');
   assert.match((await job(stages)).content,/second/);
+  // An existing caption can still be empty after the page goes quiet.
+  const late = '<nav>Menu</nav><p id="caption"></p><script>setTimeout(() => { document.querySelector("#caption").textContent = "Evening walk" }, 700)</script>';
+  const caption = await job(late, null, 3000, [
+    '--selector', '#caption',
+    '--wait-function', 'document.querySelector("#caption")?.innerText.trim().length > 0',
+  ]);
+  assert.equal(caption.content, 'Evening walk');
+  assert.ok(!caption.notes.includes('page did not settle'));
   const quiet = await job(page('setTimeout(()=>node.textContent="later",10000)'));
   assert.ok(!quiet.notes.includes('page did not settle') && quiet.content.includes('placeholder'));
   const sse = await job(page('new EventSource("/events");node.textContent="usable"'));

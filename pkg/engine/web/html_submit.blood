@@ -205,6 +205,7 @@ priv fn submit_form(mut rt: js.Runtime, form: base.NodeId, button: base.NodeId, 
         }
         return
     }
+    if is_script_url(action) { submit_script(mut rt, form, button, action); return }
     let .Ok(url) = try std.url.parse(action) else { return }
     if !(url.scheme is "http" | "https") && !(url.scheme == "file" && rt.host.doc.url.starts_with("file:")) { return }
     let enc = if method == "post" { submit_setting(rt.host.doc, form, button, "enctype") } else { "" }
@@ -248,6 +249,14 @@ priv fn submit_form(mut rt: js.Runtime, form: base.NodeId, button: base.NodeId, 
     rt.host.html_api.nav_doc = rt.host.at
     rt.host.html_api.navigation = .Some(move req)
     rt.host.view.arrival = .Auto
+}
+/// `action="javascript:…"` runs in the window the form is for, and takes no form data.
+priv fn submit_script(mut rt: js.Runtime, form: base.NodeId, button: base.NodeId, action: str) {
+    // A frame without scripts of its own can't have them run elsewhere.
+    if rt.host.view.sandbox_scripts || !csp_url(mut rt.host, "form-action", action, form, false, false) { return }
+    let target = if button.is_some() && has_html(rt.host.doc, button, "formtarget") { base.own(ha(rt.host.doc, button, "formtarget")) } else { base.own(ha(rt.host.doc, form, "target")) }
+    let doc = if target.is_empty() { rt.host.at } else { find_window(rt.host, target) }
+    if doc != NO_SLOT { send_script_url(mut rt.host, doc, action) }
 }
 /// A form that a script submits before the page has loaded leaves no step in the history.
 priv fn early_submit(mut rt: js.Runtime) { if rt.host.html_api.navigation.is_some() && !rt.host.view.load_over { rt.host.view.arrival = .Replace } }

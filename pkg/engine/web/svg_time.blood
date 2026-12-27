@@ -39,6 +39,7 @@ pub fn SVGSVGElement_pause_animations(mut rt: js.Runtime, this: base.NodeId) {
     c.position = svg_seconds(c,svg_now(rt.host))
     c.paused = true
     rt.host.view.svg_clocks.insert(this.ix,c)
+    clock_changed(mut rt.host,this,false)
 }
 
 pub fn SVGSVGElement_unpause_animations(mut rt: js.Runtime, this: base.NodeId) {
@@ -47,6 +48,7 @@ pub fn SVGSVGElement_unpause_animations(mut rt: js.Runtime, this: base.NodeId) {
     c.anchor = svg_now(rt.host)
     c.paused = false
     rt.host.view.svg_clocks.insert(this.ix,c)
+    clock_changed(mut rt.host,this,false)
 }
 
 pub fn SVGSVGElement_animations_paused(rt: js.Runtime, this: base.NodeId) -> bool {
@@ -65,4 +67,5 @@ pub fn SVGSVGElement_set_current_time(mut rt: js.Runtime, this: base.NodeId, sec
     // Presentation times are non-negative, bounded by signed microseconds.
     c.position = std.num.clamp(seconds.to_f64(),0.0,9_223_372_036_854.0)
     rt.host.view.svg_clocks.insert(this.ix,c)
+    clock_changed(mut rt.host,this,true)
 }

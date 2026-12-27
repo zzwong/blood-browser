@@ -118,6 +118,60 @@ t('buttonless release clears a pending drag without clicking', async ({ cdp, eq 
   eq((await send('Runtime.evaluate', { expression: 'log.join()' })).result.value, 'mousedown');
 });
 
+t('CDP touch drags have isolated scroll default actions', async ({ cdp, eq }) => {
+  const { send } = await cdp.page();
+  const evaluate = async expression => (await send('Runtime.evaluate', { expression })).result.value;
+  const swipe = async (from = 180, to = 80, steps = 1) => {
+    await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 80, y: from, id: 1 }] });
+    for (let i = 1; i <= steps; i++)
+      await send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 80, y: from + (to - from) * i / steps, id: 1 }] });
+    await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  };
+  await evaluate(`document.body.innerHTML = '<div style=\"height:2000px\"></div>'; window.wheels=0; window.cancelMove=e=>e.preventDefault(); window.cancelStart=e=>e.preventDefault(); addEventListener('wheel',()=>wheels++)`);
+  await swipe();
+  eq(await evaluate('JSON.stringify([scrollY > 0, wheels])'), '[true,0]');
+  await evaluate(`scrollTo(0,0); addEventListener('touchmove',cancelMove,{passive:false})`);
+  await swipe();
+  eq(await evaluate('scrollY'), 0);
+  await evaluate(`removeEventListener('touchmove',cancelMove,{passive:false}); scrollTo(0,0)`);
+  await swipe();
+  eq(await evaluate('scrollY > 0'), true);
+  await evaluate(`document.body.innerHTML='<div style=\"touch-action:none;height:2000px\"></div>';scrollTo(0,0)`);
+  await swipe();
+  eq(await evaluate('scrollY'), 0);
+  await evaluate(`document.body.innerHTML='<div style=\"touch-action:auto;height:2000px\"></div>';scrollTo(0,0)`);
+  await swipe();
+  eq(await evaluate('scrollY > 0'), true);
+  await evaluate(`document.body.innerHTML='<div style=\"touch-action:none\"><div style=\"height:2000px\"></div></div>';scrollTo(0,0)`);
+  await swipe();
+  eq(await evaluate('scrollY'), 0);
+  await evaluate(`document.body.innerHTML='<div id=box style=\"height:300px;overflow:auto\"><div style=\"height:1000px\"></div></div>';window.box=document.getElementById('box');scrollTo(0,0)`);
+  await swipe(100,20);
+  eq(await evaluate('box.scrollTop > 0'), true);
+  await evaluate(`document.body.innerHTML='<div style=\"height:2000px\"></div>';scrollTo(0,0);addEventListener('touchstart',cancelStart,{passive:false})`);
+  await swipe();
+  eq(await evaluate('scrollY'), 0);
+  await evaluate(`removeEventListener('touchstart',cancelStart,{passive:false});scrollTo(0,0)`);
+  await swipe(180,178);
+  eq(await evaluate('scrollY'), 0);
+  await evaluate(`document.body.innerHTML='<button id=button style=\"height:2000px;width:200px\">tap</button>';window.jitterClicks=0;button.onclick=()=>jitterClicks++;scrollTo(0,0)`);
+  await swipe(180,178);
+  eq(await evaluate('JSON.stringify([scrollY,jitterClicks])'), '[0,1]');
+  await evaluate(`document.body.innerHTML=''; window.frame=document.createElement('iframe'); frame.style.cssText='position:absolute;left:0;top:0;border:0;transform:scale(2);transform-origin:0 0'; document.body.append(frame); const d=frame.contentDocument; d.body.innerHTML='<button id=button style=\"height:200px;width:200px\">tap</button>'; d.defaultView.clicks=0; d.getElementById('button').onclick=()=>d.defaultView.clicks++`);
+  eq(await evaluate('frame.contentDocument.getElementById("button").textContent'), 'tap');
+  await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 100, y: 100, id: 9 }] });
+  await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  eq(await evaluate('frame.contentWindow.clicks'), 1);
+  await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 100, y: 100, id: 9 }] });
+  await send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 75, y: 75, id: 9 }] });
+  await send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 50, y: 50, id: 9 }] });
+  await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  eq(await evaluate('frame.contentWindow.clicks'), 1);
+  await evaluate(`document.body.innerHTML='<button id=button style=\"height:2000px;width:200px\">tap</button>';window.clicks=0;button.onclick=()=>clicks++;scrollTo(0,0)`);
+  await swipe(180,160,10);
+  eq(await evaluate('JSON.stringify([scrollY > 0, clicks])'), '[true,0]');
+});
+
 t('buttonless mouse release leaves explicit touches alone', async ({ cdp, eq }) => {
   const { send } = await cdp.page();
   await send('Emulation.setTouchEmulationEnabled', { enabled: true });
@@ -160,6 +214,11 @@ t('navigation timing is present over CDP after initial, repeat URL, and redirect
   ok(Math.abs(timeline.raf - timeline.timeline) < 25, JSON.stringify(timeline));
   ok(Math.abs(timeline.start - timeline.timeline) < 1, JSON.stringify(timeline));
   ok(timeline.progress >= 0 && timeline.progress < 25, JSON.stringify(timeline));
+  const starts = JSON.parse((await p.send('Runtime.evaluate', { expression: `(() => { const t=document.timeline.currentTime; const make=start => { const a=document.body.animate({opacity:[0,1]}, {duration:1000,fill:'both'}); a.startTime=start; return a.currentTime; }; return JSON.stringify({zero:make(t),past:make(t-25),future:make(t+25),reverse:(() => { const a=document.body.animate({opacity:[0,1]}, {duration:1000,fill:'both'}); a.playbackRate=-1; a.startTime=t+25; return a.currentTime; })()}) })()` })).result.value);
+  eq(starts.zero, 0);
+  ok(starts.past > 0, JSON.stringify(starts));
+  ok(starts.future < 0, JSON.stringify(starts));
+  ok(starts.reverse > 0, JSON.stringify(starts));
   await p.send('Page.navigate', { url: base + '/slow?ms=180' });
   const scrollTimeline = JSON.parse((await p.send('Runtime.evaluate', { expression: `(() => { document.body.style.height='4000px'; const timeline=new ScrollTimeline({source:document.scrollingElement}); const animation=document.body.animate({opacity:[0,1]}, {duration:1000,timeline,fill:'both'}); animation.startTime=0; scrollTo(0, 1200); return JSON.stringify({start:animation.startTime,progress:animation.currentTime.value}) })()`, awaitPromise: true })).result.value);
   eq(scrollTimeline.start, 0);

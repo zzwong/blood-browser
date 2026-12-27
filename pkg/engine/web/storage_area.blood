@@ -75,7 +75,7 @@ pub fn Storage_named_set(mut rt: js.Runtime, this: Handle, key: str, v: js.Value
     used += storage_size(value)
     if used > STORAGE_BYTES { fail win_error(mut rt, "QuotaExceededError", "Storage quota exceeded") }
     let index = rt.host.slots.storage.at[this.ix].area
-    if rt.host.documents() > 1 || rt.host.platform.observe_storage {
+    if rt.host.documents() > 1 || rt.host.platform.observe_storage || rt.host.tools.on {
         let old = rt.host.platform.areas[index].data.items.lookup(key)
         storage_changed(mut rt.host, index, .Some(base.own(key)), old, .Some(value.clone()))
     } else { storage_dirty(mut rt.host, index) }

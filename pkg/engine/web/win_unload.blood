@@ -50,6 +50,7 @@ pub fn Page.may_leave(mut p: Page, doc: u32) -> bool {
 /// Tell `doc` and its frames that they go. They hear it once, whoever tells them.
 priv fn farewell(mut p: Page, doc: u32) {
     if doc >= p.host.documents() { return }
+    if doc == p.host.at && p.host.view.arrival is .Reload { journal_scroll(mut p.host) }
     run_leaving(mut p, family(p.host, doc), false)
 }
 

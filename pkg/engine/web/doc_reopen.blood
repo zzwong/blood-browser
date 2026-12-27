@@ -49,6 +49,8 @@ priv fn reopen(mut h: Host) {
     h.view.script_urls.clear()
     h.view.pending = 0
     h.view.seen = h.doc.nodes.len().to_u32()
+    h.view.scroll_due = .None
+    h.view.scroll_pending = .None
     h.view.scroll = base.Point { x: 0.0, y: 0.0 }
     let s = std.mem.replace(mut h.view.scripts, Scripts {})
     h.view.scripts.realm = s.realm

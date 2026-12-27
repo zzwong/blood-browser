@@ -110,8 +110,11 @@ pub fn EventTarget_add_event_listener(mut rt: js.Runtime, this: Ref, name: str, 
         if !passive.is_undefined() { l.passive = rt.truthy(passive) }
         let signal = rt.get_str(options, "signal")?
         if !signal.is_undefined() {
-            let a = web.bind.to_slot(mut rt, signal, CLS_ABORT_SIGNAL, CLS_ABORT_SIGNAL)?
-            if AbortSignal_aborted(rt, a) { return }
+            let aborted = if far_aborted(rt, signal) is .Some(x) { x } else {
+                let a = web.bind.to_slot(mut rt, signal, CLS_ABORT_SIGNAL, CLS_ABORT_SIGNAL)?
+                AbortSignal_aborted(rt, a)
+            }
+            if aborted { return }
             l.signal = signal
         }
     } else { l.capture = rt.truthy(options) }

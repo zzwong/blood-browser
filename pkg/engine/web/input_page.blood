@@ -25,12 +25,18 @@ priv struct InputState {
     captured: base.NodeId = base.NO_NODE
     transfer: Handle = NO_HANDLE
     down: bool = false
+    /// The last focus-changing input modality. Scripted focus during a click inherits this.
+    pointer_focus: bool = false
+    /// A keyboard event is being dispatched; script focus during it shows a ring.
+    keyboard_focus: bool = false
     /// Set by `user_input.blood`: the button of this step, those held, the modifier keys, and what the
     /// press hit.
     button: i16 = 0
     mask: u16 = 0
     mods: u32 = 0
     pressed: base.NodeId = base.NO_NODE
+    pop_light_down: base.NodeId = base.NO_NODE
+    pop_light_primary: bool = false
     compat: bool = false
     /// A press may become a drag: where it was, what would be dragged, and the drag's state.
     from: base.Point = base.Point { x: 0.0, y: 0.0 }

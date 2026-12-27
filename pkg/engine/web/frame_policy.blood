@@ -10,63 +10,6 @@ priv fn header_values(head: net.Head, name: str) -> Vec<str> {
     out
 }
 
-priv struct OriginParts { scheme: str = "", host: str = "", port: str = "" }
-
-priv fn default_port(scheme: str) -> str {
-    match scheme { "http" | "ws" => "80", "https" | "wss" => "443", "ftp" => "21", _ => "" }
-}
-
-/// `scheme://host:port` apart. `None` for an opaque origin.
-priv fn origin_parts(origin: str) -> Option<OriginParts> {
-    let at = origin.find("://") ?? return .None
-    let scheme = base.own(origin[..at])
-    let rest = base.own(origin[at + 3..])
-    let end = rest.len()
-    // The colons of an IPv6 address are inside brackets.
-    let colon = rest.rfind(":") ?? end
-    let close = rest.rfind("]") ?? 0
-    if colon < end && colon >= close { return .Some(OriginParts { host: base.own(rest[..colon]).ascii_lower_str(), port: base.own(rest[colon + 1..]), scheme }) }
-    .Some(OriginParts { host: rest.ascii_lower_str(), port: default_port(scheme), scheme })
-}
-
-/// A secure version of what was allowed is allowed too.
-priv fn scheme_fits(asked: str, actual: str) -> bool {
-    asked == actual || (asked == "http" && actual == "https") || (asked == "ws" && actual is "wss" | "http" | "https") || (asked == "wss" && actual == "https")
-}
-
-priv fn port_fits(asked: str, scheme: str, a: OriginParts) -> bool {
-    if asked == "*" || asked == a.port { return true }
-    if asked == "" { return a.port == default_port(a.scheme) || a.port == default_port(scheme) }
-    asked == "80" && a.port == "443" && a.scheme is "https" | "wss"
-}
-
-/// Whether a source expression covers an origin. `own` is the origin of the page with the policy. An
-/// origin has no path, so an expression with one covers none.
-priv fn source_covers(expression: str, a: OriginParts, own: OriginParts) -> bool {
-    let e = expression.ascii_lower_str()
-    if e == "'self'" {
-        return a.host == own.host && (a.scheme == own.scheme && a.port == own.port
-            || scheme_fits(own.scheme, a.scheme) && a.port == default_port(a.scheme) && own.port == default_port(own.scheme))
-    }
-    if e == "*" { return a.scheme is "http" | "https" | "ws" | "wss" || a.scheme == own.scheme }
-    if e.starts_with("'") { return false }
-    if e.ends_with(":") && !e.contains("/") { return scheme_fits(e[..e.len() - 1], a.scheme) }
-    let scheme = ""
-    let rest = e.clone()
-    if (try e.find("://")) is .Ok(i) { scheme = base.own(e[..i]); rest = base.own(e[i + 3..]) }
-    if (try rest.find("/")) is .Ok(i) {
-        if i + 1 < rest.len() { return false }
-        rest = base.own(rest[..i])
-    }
-    let port = ""
-    if (try rest.rfind(":")) is .Ok(i) {
-        if !rest[i..].contains("]") { port = base.own(rest[i + 1..]); rest = base.own(rest[..i]) }
-    }
-    if !scheme_fits(if scheme == "" { own.scheme } else { scheme }, a.scheme) { return false }
-    let host = if rest == "*" { true } else if rest.starts_with("*.") { a.host.len() > rest.len() - 1 && a.host.ends_with(rest[1..]) } else { rest == a.host }
-    host && port_fits(port, if scheme == "" { own.scheme } else { scheme }, a)
-}
-
 /// The origins around the current document's frame, nearest first.
 priv fn ancestors_of(h: Host) -> Vec<str> {
     let out: Vec<str> = []
@@ -90,10 +33,10 @@ priv fn ancestor_sources(policy: str) -> Option<Vec<str>> {
     .None
 }
 
-priv fn policy_allows(sources: Vec<str>, around: Vec<str>, own: OriginParts) -> bool {
+priv fn policy_allows(sources: Vec<str>, around: Vec<str>, own: net.CspOrigin) -> bool {
     for origin in around {
-        let .Some(a) = origin_parts(origin) else { return false }
-        if !sources.any({ s => source_covers(s, a, own) }) { return false }
+        let .Some(a) = net.csp_origin(origin) else { return false }
+        if !sources.any({ s => net.csp_source_covers(s, a, own) }) { return false }
     }
     true
 }
@@ -143,7 +86,11 @@ pub fn Page.frame_may_go(mut p: Page, doc: u32, url: str) -> bool {
     let up = p.host.view.parent
     let owner = p.host.view.owner
     let ok = true
-    if up != NO_SLOT { p.host.enter(up); ok = csp_url(mut p.host, "frame-src", url, owner, true, false) }
+    if up != NO_SLOT {
+        let object = holds_document(frame_tree(p.host, up), owner)
+        p.host.enter(up)
+        ok = csp_url(mut p.host, if object { "object-src" } else { "frame-src" }, url, owner, true, false)
+    }
     p.host.enter(back)
     ok
 }
@@ -161,7 +108,7 @@ priv fn framing_refused(h: Host, head: net.Head) -> Option<str> {
         for policy in value.split(",") {
             let .Some(sources) = ancestor_sources(policy) else { continue }
             governed = true
-            let own = origin_parts(own_text) ?? OriginParts {}
+            let own = net.csp_origin(own_text) ?? net.CspOrigin {}
             if !policy_allows(sources, around, own) {
                 return .Some("Framing '${head.url}' violates the following Content Security Policy directive: \"frame-ancestors ${std.text.join(sources, " ")}\". The request has been blocked.")
             }

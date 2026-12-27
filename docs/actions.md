@@ -150,6 +150,29 @@ CLI: `--wait-until settled`; HTTP JSON: `"wait_until":"settled"`.
   not an additional fixed delay after load. Persistent WebSockets do not
   count. Prefer a selector or function when polling never stops.
 
+### When a page returns empty text
+
+A page can finish loading with an empty caption and fill it later. Waiting for
+the element with `--wait-for` succeeds as soon as it exists. Raising
+`--settle-ms` alone does not keep a quiet page open until the text arrives.
+
+Wait for visible text in the element you want, then read it from the same
+page. This example runs offline.
+
+```sh
+PAGE='<main><p id="caption"></p></main><script>setTimeout(() => { document.querySelector("#caption").textContent = "Evening walk" }, 700)</script>'
+blood-browser text --json --html "$PAGE" --selector '#caption' \
+  --wait-function 'document.querySelector("#caption")?.innerText.trim().length > 0'
+```
+
+The result contains `"content":"Evening walk"`. For a URL, replace
+`--html "$PAGE"` with the URL and change both selectors. Checking the
+whole body's text can match a menu or loading message too early. If the
+element starts with a placeholder, test for the expected text or a state
+that marks it ready. Check `content` and `notes` before accepting a result.
+A [soft cutoff](#pages-that-never-settle) can return partial content with
+a successful exit even if the wait never finished.
+
 ## Session boundaries
 
 Service sessions keep a cookie jar and a bounded in-memory HTTP cache across

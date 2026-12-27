@@ -40,6 +40,89 @@ test "input: Tab order, Enter submits and Escape cancels a dialog" {
     assert !p.host.doc.has_attr(p.find("dialog")?, base.atom.OPEN)
 }
 
+test "input: Tab continues from a negative tabindex focus, in both directions" {
+    let p = input_page("<a id=top href=#x>top</a><h2 id=heading tabindex=-1>heading</h2><button id=disabled disabled>disabled</button><button id=hidden hidden>hidden</button><button id=next>next</button>")?
+    defer p.close()
+    let _ = p.evaluate("heading.focus()")?
+    p.press("Tab")?
+    assert p.evaluate("document.activeElement.id")? == "\"next\""
+    let _ = p.evaluate("heading.focus()")?
+    p.press("Shift+Tab")?
+    assert p.evaluate("document.activeElement.id")? == "\"top\""
+}
+
+test "input: Tab keeps the positive tabindex ordering from an ordinary stop" {
+    let p = input_page("<a id=top href=#x>top</a><h2 id=heading tabindex=-1>heading</h2><button id=positive tabindex=1>positive</button><button id=disabled disabled>disabled</button><button id=hidden hidden>hidden</button><button id=next>next</button>")?
+    defer p.close()
+    let _ = p.evaluate("document.getElementById('top').focus();document.activeElement.id==='top'")?
+    p.press("Tab")?
+    assert p.evaluate("document.activeElement.id")? == "\"next\""
+    let _ = p.evaluate("document.getElementById('next').focus();document.activeElement.id==='next'")?
+    p.press("Shift+Tab")?
+    assert p.evaluate("document.activeElement.id")? == "\"top\""
+}
+
+test "input: negative tabindex follows document order, not tabindex sorting" {
+    let p = input_page("<a id=top href=#x>top</a><h2 id=heading tabindex=-1>heading</h2><button id=normal>normal</button><button id=positive tabindex=1>positive</button>")?
+    defer p.close()
+    let _ = p.evaluate("document.getElementById('heading').focus();document.activeElement.id==='heading'")?
+    p.press("Tab")?
+    assert p.evaluate("document.activeElement.id")? == "\"normal\""
+    let _ = p.evaluate("document.getElementById('heading').focus();document.activeElement.id==='heading'")?
+    p.press("Shift+Tab")?
+    assert p.evaluate("document.activeElement.id")? == "\"top\""
+}
+
+test "input: negative tabindex enters a shadow tree in sequential order" {
+    let p = input_page("<a id=top href=#x>top</a><h2 id=heading tabindex=-1>heading</h2><div id=host></div><button id=next>next</button>")?
+    defer p.close()
+    let _ = p.evaluate("host.attachShadow({mode:'open'}).innerHTML='<button id=shadow>shadow</button>';document.getElementById('heading').focus();document.activeElement.id==='heading'")?
+    p.press("Tab")?
+    assert p.evaluate("host.shadowRoot.activeElement.id")? == "\"shadow\""
+    let _ = p.evaluate("document.getElementById('next').focus();document.activeElement.id==='next'")?
+    p.press("Shift+Tab")?
+    assert p.evaluate("host.shadowRoot.activeElement.id")? == "\"shadow\""
+}
+
+test "input: negative tabindex reaches the document boundary instead of wrapping" {
+    let p = input_page("<h2 id=first tabindex=-1>first</h2><button id=middle>middle</button><h2 id=last tabindex=-1>last</h2>")?
+    defer p.close()
+    let _ = p.evaluate("document.getElementById('last').focus()")?
+    p.press("Tab")?
+    assert p.evaluate("document.activeElement === document.body")? == "true"
+    let _ = p.evaluate("document.getElementById('first').focus()")?
+    p.press("Shift+Tab")?
+    assert p.evaluate("document.activeElement === document.body")? == "true"
+}
+
+test "input: assigned headings occupy their slot and excluded hosts are skipped" {
+    let p = input_page("<button id=prior>before</button><div id=host><h2 id=heading tabindex=-1>Heading</h2></div><button id=next>next</button>")?
+    defer p.close()
+    let _ = p.evaluate("host.attachShadow({mode:'open'}).innerHTML='<slot></slot><button id=after>after</button>';heading.focus()")?
+    p.press("Shift+Tab")?
+    assert p.evaluate("document.activeElement.id")? == "\"prior\""
+    let _ = p.evaluate("heading.focus()")?
+    p.press("Tab")?
+    assert p.evaluate("host.shadowRoot.activeElement.id")? == "\"after\""
+    let _ = p.evaluate("prior.tabIndex=-1; host.tabIndex=-1; prior.focus()")?
+    p.press("Tab")?
+    assert p.evaluate("document.activeElement.id")? == "\"next\""
+}
+
+test "input: manual slot Tab follows the button that has a layout box" {
+    let p = input_page("<h2 id=heading tabindex=-1>heading</h2><div id=host><button id=assigned>assigned</button></div><button id=next>next</button>")?
+    defer p.close()
+    let _ = p.evaluate("""
+        const r=host.attachShadow({mode:'open',slotAssignment:'manual'});
+        r.innerHTML='<slot><button id=fallback>fallback</button></slot>';
+        r.querySelector('slot').assign(assigned);
+        globalThis.visible=assigned.getBoundingClientRect().width>0 ? assigned : r.querySelector('button');
+        heading.focus();
+        """)?
+    p.press("Tab")?
+    assert p.evaluate("(host.shadowRoot.activeElement || document.activeElement)===visible")? == "true"
+}
+
 test "input: execCommand replaces the current selection and fires only input" {
     let p = input_page("<input id=x value='abcd'><textarea></textarea><div contenteditable></div>")?
     defer p.close()

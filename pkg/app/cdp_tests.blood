@@ -6,6 +6,11 @@ test "Chrome's command line is understood, and unknown flags are let through" {
     let p = cdp_config(["--remote-debugging-pipe", "--no-startup-window"], "")?
     assert p.pipe && !p.first_page
     assert cdp_config(["serve", "--cdp", "--port", "9333"], "")?.port == 9333
+    assert cdp_config(["serve", "--cdp", "--page-memory-mb", "1024"], "")?.page.memory_limit == 1024 * 1_048_576
+    assert (try cdp_config(["serve", "--cdp", "--page-memory-mb=767"], "")).is_err()
+    assert (try cdp_config(["serve", "--webdriver", "--page-memory-mb=1024"], "")).is_err()
+    assert (try cdp_config(["serve", "--cdp", "--page-memory-mb=1537"], "")).is_err()
+    assert (try cdp_config(["--remote-debugging-port=0", "--page-memory-mb=1024"], "")).is_err()
     // Chrome's flags start one browser, which speaks BiDi as well. A pipe is for DevTools only.
     assert c.bidi && !p.bidi && !cdp_config(["serve", "--cdp", "--port", "9333"], "")?.bidi
     assert (try cdp_config(["--remote-debugging-port=70000"], "")).is_err()

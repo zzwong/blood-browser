@@ -112,18 +112,24 @@ priv fn pointer_target(mut rt: js.Runtime, node: base.NodeId, pt: base.Point, mo
 }
 
 /// Whether the pointer events let mouse events come, and those the press do what it does.
+priv fn click_disabled(d: dom.Document, n: base.NodeId) -> bool {
+    n.is_some() && html_tag(d, n) is "button" | "input" | "select" | "textarea" && control_disabled(d, n)
+}
+
 priv fn input_down(mut rt: js.Runtime, node: base.NodeId, count: i32) -> (bool, bool, bool) {
+    rt.host.events.input.pointer_focus = true
     rt.host.events.input.down = true
-    html_flag(mut rt.host.doc, node, dom.F_ACTIVE, true)
+    let disabled = click_disabled(rt.host.doc, node)
+    if !disabled { html_flag(mut rt.host.doc, node, dom.F_ACTIVE, true) }
     let compat = mouse_notify(mut rt, node, "pointerdown", 0, base.NO_NODE)
-    let go = compat && mouse_notify(mut rt, node, "mousedown", count, base.NO_NODE)
+    let enabled = !disabled && !click_disabled(rt.host.doc, node)
+    let go = enabled && compat && mouse_notify(mut rt, node, "mousedown", count, base.NO_NODE)
     let preserve_selection = if go {
         let field = if is_field(rt.host.doc, node) { field_ix(mut rt.host, node) } else { 0 }
         let selection = if is_field(rt.host.doc, node) { rt.host.html_api.data[field].selection_moves } else { 0 }
         focus_mouse(mut rt, node)
-        // Focusing runs user focus handlers synchronously.  A handler may set a
-        // text-control selection (for example with select()); the first click
-        // must not immediately replace that deliberate selection with a caret.
+        // Focusing runs user focus handlers synchronously. A handler may set a
+        // text-control selection; the first click must not replace it with a caret.
         let unchanged = !is_field(rt.host.doc, node) || rt.host.html_api.data[field].selection_moves == selection
         if input_focused(rt.host) == node && unchanged {
             mouse_caret(mut rt, node, count)
@@ -141,16 +147,21 @@ priv fn input_up(mut rt: js.Runtime, pressed: base.NodeId, node: base.NodeId, co
     let cap = rt.host.events.input.captured
     let n = if cap.is_some() { cap } else { node }
     let _ = mouse_notify(mut rt, n, "pointerup", 0, base.NO_NODE)
-    if compat { let _ = mouse_notify(mut rt, n, "mouseup", count, base.NO_NODE) }
+    if compat && n.is_some() && connected(rt.host.doc, n) && !click_disabled(rt.host.doc, n) { let _ = mouse_notify(mut rt, n, "mouseup", count, base.NO_NODE) }
     rt.host.events.input.captured = base.NO_NODE
     if cap.is_some() { let _ = mouse_notify(mut rt, cap, "lostpointercapture", 0, base.NO_NODE) }
 }
 
 priv fn input_click(mut rt: js.Runtime, node: base.NodeId, count: i32) {
-    if rt.host.doc.has_attr(node, base.atom.DISABLED) { return }
+    rt.host.events.input.pop_light_primary = node.is_some()
+    rt.host.events.input.pop_light_down = if node.is_some() { pop_light_target(rt, node) } else { base.NO_NODE }
     let (compat, _, _) = input_down(mut rt, node, count)
+    let down = rt.host.events.input.pop_light_down
+    rt.host.events.input.pop_light_primary = false
+    rt.host.events.input.pop_light_down = base.NO_NODE
+    pop_light_dismiss(mut rt, down, node)
     input_up(mut rt, node, node, count, compat)
-    if !connected(rt.host.doc, node) { return }
+    if node.is_none() || !connected(rt.host.doc, node) || click_disabled(rt.host.doc, node) { return }
     let _ = mouse_notify(mut rt, node, "click", count, base.NO_NODE)
     if count == 2 { let _ = mouse_notify(mut rt, node, "dblclick", 2, base.NO_NODE) }
 }
@@ -221,8 +232,23 @@ priv fn wheel_scroll(mut h: Host, n: base.NodeId, delta: base.Point) -> bool {
         }
         at = h.doc.at(at).parent
     }
+    // The viewport takes both overflow axes from one source. Borrow body
+    // only when the root has visible overflow on both axes; otherwise the
+    // root's computed pair (including visible normalized beside clip/hidden)
+    // controls the viewport.
+    let root = root_element(h.doc)
+    let root_style = css.style_id(h.view.styles, root, .None)
+    let body = if root.is_some() { h.doc.find(root, base.atom.BODY) } else { base.NO_NODE }
+    let body_style = css.style_id(h.view.styles, body, .None)
+    let rx = if root_style != css.NO_STYLE { h.view.styles.pool[root_style].overflow_x } else { css.Overflow.Visible }
+    let ry = if root_style != css.NO_STYLE { h.view.styles.pool[root_style].overflow_y } else { css.Overflow.Visible }
+    let take_body = rx is .Visible && ry is .Visible && body_style != css.NO_STYLE
+    let ox = if take_body { h.view.styles.pool[body_style].overflow_x } else { rx }
+    let oy = if take_body { h.view.styles.pool[body_style].overflow_y } else { ry }
     let pos = h.view.scroll
-    scroll_to(mut h, .Viewport, base.Point { x: pos.x + delta.x, y: pos.y + delta.y })
+    let x = if ox is .Hidden | .Clip { pos.x } else { pos.x + delta.x }
+    let y = if oy is .Hidden | .Clip { pos.y } else { pos.y + delta.y }
+    scroll_to(mut h, .Viewport, base.Point { x, y })
 }
 
 /// A wheel turn over a frame that had no more to scroll: the pages around it go on.

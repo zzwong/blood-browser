@@ -78,6 +78,8 @@ pub struct PageOptions {
     pub trace_turns: bool = false
     /// How long a page that shows something is given for answers, and again each time it gained in it, in ms.
     pub data_cap_ms: u64 = 150
+    /// Process resident-memory ceiling for this page. Defaults to the 768 MiB engine guard.
+    pub memory_limit: u64 = js.PAGE_LIMIT
 }
 
 /// How far a document has got: `document.readyState`, with the time before its first byte split off.
@@ -206,6 +208,10 @@ pub struct View {
     /// Original URL of the history entry that supplied `form_restore`.
     pub form_restore_url: str = ""
     pub manual_scroll: bool = false
+    /// Where the page was scrolled before it was loaded again, until it has loaded.
+    scroll_due: Option<base.Point> = .None
+    /// A reload restore that was clamped while late content is still settling.
+    scroll_pending: Option<base.Point> = .None
     /// It hears `beforeunload` or `unload` now, and has heard that it goes: win_unload.blood.
     /// `javascript:` addresses it was sent to.
     script_urls: Vec<str> = []

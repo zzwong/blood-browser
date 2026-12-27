@@ -358,10 +358,21 @@ priv fn local_tree_node(mut rt: js.Runtime, value: js.Value) -> base.NodeId fail
     web.bind.to_node(mut rt, value, CLS_NODE, CLS_NODE_END)?
 }
 
+/// Run focus handlers while the old event path is still connected. They
+/// can move the subtree, so the caller must recheck its original parent.
+priv fn remove_with_focus(mut rt: js.Runtime, parent: base.NodeId, node: base.NodeId) fails { js.Throw } {
+    let focused = input_focused(rt.host)
+    if focused.is_some() && host_including_ancestor(rt.host.doc,node,focused) {
+        input_focus(mut rt,base.NO_NODE)
+    }
+    if rt.host.doc.at(node).parent != parent { fail dom_error(mut rt, "NotFoundError", "The node was moved during blur.") }
+    remove_node(mut rt, node)
+}
+
 pub fn Node_remove_child(mut rt: js.Runtime, this: base.NodeId, value: js.Value) -> base.NodeId fails { js.Throw } {
     let child = local_tree_node(mut rt, value)?
     if child.is_none() || rt.host.doc.nodes[child.ix].parent != this { fail dom_error(mut rt, "NotFoundError", "The node to be removed is not a child of this node.") }
-    remove_node(mut rt, child)
+    remove_with_focus(mut rt, this, child)?
     child
 }
 
@@ -443,7 +454,11 @@ pub fn ParentNode_move_before(mut rt: js.Runtime, this: base.NodeId, value: js.V
     move_node(mut rt, this, node, child)
 }
 
-pub fn ChildNode_remove(mut rt: js.Runtime, this: base.NodeId) { remove_node(mut rt, this) }
+pub fn ChildNode_remove(mut rt: js.Runtime, this: base.NodeId) fails { js.Throw } {
+    let parent = rt.host.doc.at(this).parent
+    if parent.is_none() { return }
+    remove_with_focus(mut rt, parent, this)?
+}
 
 pub fn ChildNode_before(mut rt: js.Runtime, this: base.NodeId, list: Vec<NodeOrText>) fails { js.Throw } {
     let parent = rt.host.doc.nodes[this.ix].parent

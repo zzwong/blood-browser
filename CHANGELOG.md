@@ -12,6 +12,7 @@ All notable changes to Blood Browser are documented in this file.
 - Sped up `querySelectorAll('#id')` when an ID is unique or missing.
 - Moved the install and `npx` commands earlier in the website command-line
   sample.
+- Made `Array.prototype.copyWithin` faster on ordinary arrays, including ones with holes.
 - Added Databuddy visit counting to the published site.
 - Reduced memory use when `TypedArray.set` copies between views of the same type and buffer.
 - Improved the pull request template's proof prompt.

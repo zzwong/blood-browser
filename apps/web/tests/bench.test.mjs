@@ -36,6 +36,14 @@ test('quick, contended and incomplete runs are refused', () => {
   assert.throws(() => bench(full(dir(), { drop: 'shell' })), /incomplete for shell/);
   assert.throws(() => bench(full(dir(), { wait: '' })), /what did the browsers wait for/);
 });
+test('a duplicate or out-of-range round cannot stand in for a missing measurement', () => {
+  for (const index of [0, 3]) {
+    const d = demo(dir(), { row: (r) => r.name === 'shell' && r.kind === 'crawl' && r.round === 2 ? { ...r, round: index } : r });
+    assert.throws(() => bench(d), /crawl is incomplete for shell/);
+    const f = full(dir(), { row: (r) => r.name === 'blood' && r.cell === 'screenshot gen/a' && r.i === 2 ? { ...r, i: index } : r });
+    assert.throws(() => bench(f), /screenshot gen\/a is incomplete for blood/);
+  }
+});
 test('the public demo: Blood Browser and headless Chromium only, and a failure is shown, not dropped', () => {
   const b = bench(demo(dir(), { row: (r) => (r.name === 'shell' && r.kind === 'automation' && r.round === 1 ? { ...r, ok: false, reason: 'client failed' } : r) })), g = b.groups[0];
   assert.equal(b.rivals, 'against headless Chromium.');

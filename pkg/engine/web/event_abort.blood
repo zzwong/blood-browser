@@ -88,6 +88,7 @@ priv fn abort_signal(mut rt: js.Runtime, r: Ref, v: js.Value) {
             for l in mut list { if l.signal == signal { l.removed = true } }
             if depth == 0 { list.retain { l => !l.removed } }
         }
+        far_unlisten(mut rt, signal)
         let _ = fire_event(mut rt, s, "abort", false, false, false)
     }
 }

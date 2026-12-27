@@ -18,3 +18,19 @@ test "lending the page's state to a heap leaves nothing behind but what is the h
         assert fields > 50
     }
 }
+
+test "inspector heap entries borrow the page memory budget in every realm" {
+    let p = input_page("<iframe srcdoc='<p>child</p>'></iframe>")?
+    defer p.close()
+    p.wait(.Load, 2000)?
+    let _ = p.evaluate("frames[0].document.body.textContent")?
+    // Install the override after realm creation to distinguish page state
+    // from the default options of a parked heap.
+    p.host.o.memory_limit = js.MAX_PAGE_LIMIT
+    for doc in [1u32, 0, 1] {
+        let .Some(h) = p.open_heap(doc) else { assert false; return }
+        assert p.runtimes[h.ix].host.o.memory_limit == js.MAX_PAGE_LIMIT
+        p.close_heap(h)
+        assert p.host.o.memory_limit == js.MAX_PAGE_LIMIT
+    }
+}

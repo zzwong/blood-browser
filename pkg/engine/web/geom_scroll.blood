@@ -8,7 +8,7 @@ pub enum Scroller { Viewport, Box(base.NodeId) }
 
 priv fn axis(h: Host, o: css.Overflow, x: bool) -> bool { let _ = (h.at, x); o is .Hidden | .Scroll | .Auto }
 /// Whether an element's box is a scroll container of its own.
-priv fn scrolls(h: Host, n: base.NodeId) -> bool {
+pub fn scroll_container(h: Host, n: base.NodeId) -> bool {
     if n.ix >= h.view.tree.of_node.len() { return false }
     let b = h.view.tree.of_node[n.ix]
     if !has_padding_box(h, b) { return false }
@@ -18,6 +18,7 @@ priv fn scrolls(h: Host, n: base.NodeId) -> bool {
     if input_scrolls(h.doc, n) { return true }
     axis(h, s.overflow_x, true) || axis(h, s.overflow_y, false)
 }
+priv fn scrolls(h: Host, n: base.NodeId) -> bool { scroll_container(h,n) }
 /// The viewport uses the `overflow` of the root element, or of the body if the root has none.
 priv fn viewport_takes(h: Host, n: base.NodeId) -> bool {
     let root = root_element(h.doc)
@@ -70,6 +71,7 @@ pub fn scroll_offset(h: Host, s: Scroller) -> base.Point {
 }
 /// Scroll to an offset, kept inside the content. A `scroll` event follows in the next frame.
 pub fn scroll_to(mut h: Host, s: Scroller, to: base.Point) -> bool {
+    if s is .Viewport { h.view.scroll_pending = .None }
     let p = within_range(h, s, base.Point { x: if to.x.is_finite() { to.x } else { 0.0 }, y: if to.y.is_finite() { to.y } else { 0.0 } })
     let x = p.x
     let y = p.y
@@ -98,6 +100,7 @@ pub fn scroll_to(mut h: Host, s: Scroller, to: base.Point) -> bool {
 pub fn restore_scroll(mut h: Host) {
     put_back(mut h)
     snap_again(mut h)
+    if h.view.scroll_pending is .Some(to) { apply_reload_scroll(mut h, to) }
 }
 priv fn put_back(mut h: Host) {
     h.cssom.moves += 1
@@ -115,7 +118,7 @@ priv fn put_back(mut h: Host) {
     h.cssom.scrolls.for_each { k, p => if k.0 == doc { mine.push((k.1, p)) } }
     for m in mine {
         let n = base.NodeId { ix: m.0 }
-        if !scrolls(h, n) {
+        if !scroll_container(h, n) {
             // Hidden for now or no longer a scroll container: it starts again at 0.
             h.cssom.scrolls.remove((doc, m.0))
             continue
@@ -136,16 +139,16 @@ priv fn scroller_of(mut h: Host, n: base.NodeId) -> Option<Scroller> {
     if !connected(h.doc, n) { return .None }
     let quirks = h.doc.quirks is .Yes
     if n == root_element(h.doc) { return if quirks { .None } else { .Some(.Viewport) } }
-    if quirks && h.doc.is_element(n, base.atom.BODY) && !scrolls(h, n) { return .Some(.Viewport) }
+    if quirks && h.doc.is_element(n, base.atom.BODY) && !scroll_container(h, n) { return .Some(.Viewport) }
     measure_control_scroll(mut h, n)
-    if scrolls(h, n) { .Some(.Box(n)) } else { .None }
+    if scroll_container(h, n) { .Some(.Box(n)) } else { .None }
 }
 
 /// Layout may clamp or forget an existing offset but cannot create an
-/// offset from zero, except by snapping. Avoid flushing the entire document for every element
+/// offset from zero, except by snapping or a pending reload. Avoid flushing the entire document for every element
 /// during a DOM snapshot, even if the script dirties styles between reads.
 priv fn at_scroll_origin(h: Host) -> bool {
-    h.view.scroll.x == 0.0 && h.view.scroll.y == 0.0 && h.cssom.scrolls.is_empty() && h.view.snaps.ports.is_empty()
+    h.view.scroll_pending.is_none() && h.view.scroll.x == 0.0 && h.view.scroll.y == 0.0 && h.cssom.scrolls.is_empty() && h.view.snaps.ports.is_empty()
 }
 
 pub fn Element_scroll_top(mut rt: js.Runtime, this: base.NodeId) -> f64 {
@@ -305,7 +308,7 @@ priv fn scroll_plan(mut h: Host, n: base.NodeId, part: Option<base.Rect>, block:
     let fixed = is_fixed(h, b)
     while at != layout.NONE && at != 0 {
         let m = h.view.tree.boxes[at].node
-        if m.is_some() && h.view.tree.boxes[at].pseudo is .None && scrolls(h, m) {
+        if m.is_some() && h.view.tree.boxes[at].pseudo is .None && scroll_container(h, m) {
             let c = rect_of_box(h, at)
             let x: view layout.LBox = h.view.tree.boxes[at]
             let port = base.Size { w: x.client_width(), h: x.h - x.border.t - x.border.b }

@@ -135,6 +135,12 @@ pub fn Host.request(mut h: Host, move req: net.Request, move what: Load, frame_b
         req.referrer = request_client(h, h.at)
         if req.top.is_empty() { req.top = request_client(h, frame_top(h, h.at)); req.above = frames_between(h, h.at) }
     }
+    if what is .Document && object_owner(h).is_some() {
+        let child = h.at
+        h.enter(h.view.parent)
+        req.object_policy = object_redirect_policy(h)
+        h.enter(child)
+    }
     if h.view.parent != NO_SLOT && req.dest is .Frame && req.top.is_empty() {
         req.top = request_client(h, frame_top(h, h.at))
         req.above = frames_between(h, h.at)

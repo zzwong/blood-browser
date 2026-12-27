@@ -211,10 +211,15 @@ priv fn within_scroller(h: Host, n: base.NodeId) -> bool {
 pub fn HTMLInputElement_webkit_entries(mut rt: js.Runtime) -> js.Value { rt.new_array([]) }
 pub fn HTMLMarqueeElement_start() {}
 pub fn HTMLMarqueeElement_stop() {}
-pub fn HTMLObjectElement_content_document() -> base.NodeId { base.NO_NODE }
-pub fn HTMLObjectElement_content_window() -> js.Value { js.NULL }
-pub fn HTMLObjectElement_get_svg_document() -> base.NodeId { base.NO_NODE }
-pub fn HTMLEmbedElement_get_svg_document() -> base.NodeId { base.NO_NODE }
+pub fn HTMLObjectElement_content_document(mut rt: js.Runtime, this: base.NodeId) -> js.Value fails { js.Throw } { if rt.host.view.frames.contains(this.ix) { frame_doc(mut rt, this)? } else { js.NULL } }
+pub fn HTMLObjectElement_content_window(mut rt: js.Runtime, this: base.NodeId) -> js.Value fails { js.Throw } { if rt.host.view.frames.contains(this.ix) { frame_window(mut rt, this)? } else { js.NULL } }
+priv fn svg_document(mut rt: js.Runtime, this: base.NodeId) -> js.Value fails { js.Throw } {
+    let .Some(id) = rt.host.view.frames.lookup(this.ix) else { return js.NULL }
+    if frame_tree(rt.host, id).content_type != "image/svg+xml" { return js.NULL }
+    frame_doc(mut rt, this)?
+}
+pub fn HTMLObjectElement_get_svg_document(mut rt: js.Runtime, this: base.NodeId) -> js.Value fails { js.Throw } { svg_document(mut rt, this)? }
+pub fn HTMLEmbedElement_get_svg_document(mut rt: js.Runtime, this: base.NodeId) -> js.Value fails { js.Throw } { svg_document(mut rt, this)? }
 
 pub fn HTMLVideoElement_request_video_frame_callback(mut rt: js.Runtime, callback: js.Value) -> u32 {
     rt.host.html_api.frame_calls += 1

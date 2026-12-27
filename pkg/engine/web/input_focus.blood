@@ -111,6 +111,11 @@ priv fn can_focus(d: dom.Document, n: base.NodeId) -> bool {
     HTMLOrSVGOrMathMLElement_tab_index(d, n) >= 0 || editing_host(d, n) == n
 }
 
+priv fn focus_text_control(d: dom.Document, n: base.NodeId) -> bool {
+    html_tag(d, n) == "textarea" || (html_tag(d, n) == "input" &&
+        input_type(d, n) is "text" | "search" | "tel" | "url" | "password" | "number" | "email")
+}
+
 priv fn focus_mouse(mut rt: js.Runtime, n: base.NodeId) {
     let at = n
     while at.is_some() && !can_focus(rt.host.doc, at) { at = rt.host.doc.at(at).parent }
@@ -119,6 +124,7 @@ priv fn focus_mouse(mut rt: js.Runtime, n: base.NodeId) {
         let host = editing_host(rt.host.doc, at)
         if host.is_some() && can_focus(rt.host.doc, host) { at = host }
     }
-    let ring = at.is_some() && (html_tag(rt.host.doc, at) is "input" | "textarea" || ElementContentEditable_is_content_editable(rt.host.doc, at))
+    let ring = at.is_some() && (focus_text_control(rt.host.doc, at) || ElementContentEditable_is_content_editable(rt.host.doc, at))
+    rt.host.events.input.pointer_focus = true
     input_focus_options(mut rt, at, ring)
 }

@@ -80,3 +80,56 @@ test "recursion through natives ends in a RangeError that can be caught, also ac
         [kind,most>3&&most<92,(()=>{let d=0;const g=()=>{d++;[1].forEach(g)};try{g()}catch(e){return d>30&&e instanceof RangeError}})()].join()
         """)? == "\"RangeError,true,true\""
 }
+
+test "a signal of one frame removes listeners in another" {
+    let p = input_page("<iframe></iframe><b></b>")?
+    defer p.close()
+    assert p.evaluate("""
+        var w=frames[0], b=document.querySelector('b'), log=[];
+        var pairs=[[AbortController,w],[AbortController,w.document],[AbortController,w.document.body],[w.AbortController,b],[w.AbortController,window]];
+        for (const [Controller,target] of pairs) {
+          let c=new Controller, n=0, E=target===b||target===window?Event:w.Event;
+          target.addEventListener('check',()=>n++,{signal:c.signal});
+          target.addEventListener('check',()=>n++,{signal:c.signal,capture:true});
+          target.dispatchEvent(new E('check'));
+          c.abort();
+          target.dispatchEvent(new E('check'));
+          target.addEventListener('check',()=>n++,{signal:c.signal});
+          target.dispatchEvent(new E('check'));
+          log.push(n);
+        }
+        log.join()
+        """)? == "\"2,2,2,2,2\""
+}
+
+test "listeners in another frame are gone when their signal says that it aborts" {
+    let p = input_page("<iframe></iframe>")?
+    defer p.close()
+    assert p.evaluate("""
+        var w=frames[0], d=w.document, c=new AbortController, log=[], f=()=>log.push('late');
+        d.addEventListener('check',()=>log.push('heard'),{signal:c.signal});
+        d.dispatchEvent(new w.Event('check'));
+        c.signal.onabort=()=>{log.push('abort');d.dispatchEvent(new w.Event('check'))};
+        c.abort(); c.abort();
+        d.addEventListener('check',f,{signal:AbortSignal.abort()}); d.dispatchEvent(new w.Event('check'));
+        try {d.addEventListener('check',f,{signal:{}})} catch(e) {log.push(e.name)}
+        // One that follows aborts after what it follows has said so.
+        c=new AbortController; d.addEventListener('check',()=>log.push('follows'),{signal:AbortSignal.any([c.signal])});
+        c.signal.onabort=()=>d.dispatchEvent(new w.Event('check')); c.abort(); d.dispatchEvent(new w.Event('check'));
+        log.join()
+        """)? == "\"heard,abort,TypeError,follows\""
+}
+
+test "a signal that aborts while another frame handles an event removes what hasn't heard it, each signal in its turn" {
+    let p = input_page("<iframe></iframe>")?
+    defer p.close()
+    assert p.evaluate("""
+        var w=frames[0], d=w.document, log=[], c=new AbortController, s=AbortSignal.any([c.signal]), fire=()=>d.dispatchEvent(new w.Event('x'));
+        d.addEventListener('x',()=>c.abort(),{once:true});
+        d.addEventListener('x',()=>log.push('heard'),{signal:s});
+        d.addEventListener('x',()=>log.push('tail'));
+        c.signal.onabort=()=>{log.push('source');fire()};
+        s.onabort=()=>{log.push('dependent');fire()};
+        fire(); log.join()
+        """)? == "\"source,heard,tail,dependent,tail,tail\""
+}

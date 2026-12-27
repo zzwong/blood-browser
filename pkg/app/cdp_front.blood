@@ -151,6 +151,8 @@ priv struct CdpPageConfig {
     files: bool = true
     private_networks: bool = true
     allow_origins: Vec<str> = []
+    /// Trusted local operator setting, parsed only by `serve --cdp`; never from DevTools.
+    memory_limit: u64 = js.PAGE_LIMIT
 }
 
 priv struct Front {

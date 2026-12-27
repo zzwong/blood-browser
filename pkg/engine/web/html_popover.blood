@@ -111,6 +111,41 @@ priv fn pop_ancestor(h: Host, n: base.NodeId, source: base.NodeId, kind: PopKind
     found
 }
 
+/// Whether `n` is an enabled button whose commandfor invokes `target` as a popover.
+priv fn popover_command_invoker(rt: js.Runtime, n: base.NodeId, target: base.NodeId) -> bool {
+    if html_tag(rt.host.doc, n) != "button" || control_disabled(rt.host.doc, n) { return false }
+    if HTMLButtonElement_command_for_element(rt, n) != target { return false }
+    HTMLButtonElement_command(rt.host.doc, n) is "show-popover" | "hide-popover" | "toggle-popover"
+}
+
+/// Resolve an endpoint of a primary pointer press to the open auto/hint
+/// popover which owns it, or to an open popover targeted by its invoker.
+/// Invokers count as inside their target even when the pointer is on a child.
+priv fn pop_light_target(rt: js.Runtime, n: base.NodeId) -> base.NodeId {
+    if n.is_none() { return base.NO_NODE }
+    let found = base.NO_NODE
+    for e in rt.host.html_api.popovers {
+        if e.doc != rt.host.at || e.kind == .Manual { continue }
+        if host_including_ancestor(rt.host.doc, e.node, n) { found = e.node; continue }
+        let at = n
+        while at.is_some() {
+            if PopoverTargetAttributes_popover_target_element(rt, at) == e.node || popover_command_invoker(rt, at, e.node) { found = e.node; break }
+            at = rt.host.doc.at(at).parent
+        }
+    }
+    found
+}
+
+/// Light-dismiss only after a complete primary press whose two endpoints have
+/// the same popover relationship. This keeps drags, cross-popover presses and
+/// non-primary input from closing an unrelated stack.
+priv fn pop_light_dismiss(mut rt: js.Runtime, keep_down: base.NodeId, up: base.NodeId) {
+    if up.is_none() { return }
+    let keep_up = pop_light_target(rt, up)
+    if keep_down != keep_up { return }
+    pop_close_above(mut rt, keep_down, false) ?? {}
+}
+
 priv fn pop_close_above(mut rt: js.Runtime, keep: base.NodeId, hints_only: bool) fails { js.Throw } {
     let close: Vec<base.NodeId> = []
     let i = rt.host.html_api.popovers.len()

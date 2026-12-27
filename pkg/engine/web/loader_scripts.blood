@@ -43,6 +43,10 @@ pub struct Scripts {
     /// child-list observers. Binding handles live in the parked script heap.
     pub watch_parser: bool = false
     pub parser_edits: Vec<dom.Change> = []
+    /// SVG animations that wait for the document to load.
+    pub timed: Vec<base.NodeId> = []
+    /// Where those of a loaded document are: svg_events.blood.
+    pub timing: Map<u32, Timing> = Map.new()
     pub write_depth: u32 = 0
     pub suspended: bool = false
     /// The parser stopped at the end of this script, and observers hear of it before anyone decides what it is.
@@ -316,11 +320,13 @@ priv fn script_tasks(mut p: Page) -> bool {
                 if p.host.view.pending != 0 { p.host.view.phase = .Interactive; continue }
             }
             p.host.view.scripts.loaded = true
+            reload_scroll(mut p.host)
             let root = p.host.doc.root
             fire(mut p, "readystatechange", root)
             p.host.platform.realm.timing.load_start = elapsed_ms(p.host)
             fire(mut p, "load", base.NO_NODE)
             if p.host.view.scripts.opens == opens {
+                start_timers(mut p.host)
                 p.host.view.load_over = true
                 p.host.platform.realm.timing.load_end = elapsed_ms(p.host)
                 if p.host.platform.realm.timing.largest_wanted { p.host.request_frame(0.0) }
@@ -330,8 +336,9 @@ priv fn script_tasks(mut p: Page) -> bool {
                 let child = p.host.at
                 let owner = p.host.view.owner
                 let asleep = p.host.view.asleep
+                let barred = p.host.view.barred
                 p.host.enter(p.host.view.parent)
-                if !asleep { fire(mut p, "load", owner) }
+                if !asleep { fire(mut p, if barred && holds_document(p.host.doc, owner) { "error" } else { "load" }, owner) }
                 p.host.enter(child)
             }
             // Initial page transition: after the window load checkpoint
