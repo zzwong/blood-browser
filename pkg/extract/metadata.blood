@@ -74,9 +74,14 @@ priv fn micro_value(d: dom.Document, n: base.NodeId, b: Base) -> str {
 @derive(std.Json)
 priv struct Micro { types: Vec<str>, id: str, properties: Map<str, Vec<std.json.Value>> }
 
+priv struct MicroIndex {
+    ids: Map<u32, base.NodeId> = Map.new()
+    order: Vec<u32> = []
+}
+
 /// An itemref graph need not be a tree. Limit both nesting and total visits, and
 /// avoid adding an item twice when a reference names a descendant.
-priv fn micro(d: dom.Document, root: base.NodeId, b: Base, ids: Map<u32, base.NodeId>, depth: u64, mut budget: u64) -> std.json.Value {
+priv fn micro(d: dom.Document, root: base.NodeId, b: Base, index: MicroIndex, depth: u64, mut budget: u64) -> std.json.Value {
     if depth >= 16 || budget == 0 { return .Null }
     let item = Micro {
         types: words(attr_or(d, root, base.atom.ITEMTYPE)), id: url_value(b, attr_or(d, root, base.atom.ITEMID)), properties: Map.new()
@@ -85,21 +90,26 @@ priv fn micro(d: dom.Document, root: base.NodeId, b: Base, ids: Map<u32, base.No
     let _ = seen.insert(root.ix)
     let roots: Vec<base.NodeId> = [root]
     for id in words(attr_or(d, root, base.atom.ITEMREF)) {
-        if d.atoms.find(id) is .Some(a) && ids.get_cloned(a.ix) is .Some(hit) { roots.push(hit) }
+        if d.atoms.find(id) is .Some(a) && index.ids.get_cloned(a.ix) is .Some(hit) { roots.push(hit) }
     }
+    let props: Vec<base.NodeId> = []
     for top in roots {
         let n = if top == root { d.next_in(top, top) } else { top }
         while n.is_some() && budget > 0 {
             budget -= 1
             if !seen.insert(n.ix) { n = d.next_skipping(n, top); continue }
             let nested = d.has_attr(n, base.atom.ITEMSCOPE)
-            let prop: view str = attr_or(d, n, base.atom.ITEMPROP)
-            if !prop.is_empty() {
-                let v: std.json.Value = if nested { micro(d, n, b, ids, depth + 1, mut budget) } else { .Str(micro_value(d, n, b)) }
-                for k in move words(prop) { item.properties.push_entry(move k, v.clone()) }
-            }
+            if !attr_or(d, n, base.atom.ITEMPROP).is_empty() { props.push(n) }
             n = if nested { d.next_skipping(n, top) } else { d.next_in(n, top) }
         }
+    }
+    // itemref adds properties to the set, not to the end of the value list.
+    if roots.len() > 1 { props.sort_by_key { n => index.order[n.ix] } }
+    for n in props {
+        let v: std.json.Value = if d.has_attr(n, base.atom.ITEMSCOPE) {
+            micro(d, n, b, index, depth + 1, mut budget)
+        } else { .Str(micro_value(d, n, b)) }
+        for k in move words(attr_or(d, n, base.atom.ITEMPROP)) { item.properties.push_entry(move k, v.clone()) }
     }
     std.json.Value.parse(std.json.encode(item)) ?? .Null
 }
@@ -120,14 +130,16 @@ pub fn metadata_at(d: dom.Document, root: base.NodeId) -> str {
     let b = base_of(d, "")
     let m = Meta { open_graph: Map.new(), twitter: Map.new() }
     let items: Vec<base.NodeId> = []
-    let ids: Map<u32, base.NodeId> = Map.new()
+    let index = MicroIndex {}
+    let has_refs = false
     let at = root
     while at.is_some() {
         let n = at
         at = d.next_in(n, root)
         let x: view dom.Node = d.nodes[n.ix]
         if !(x.kind is .Element && x.ns is .Html) { continue }
-        if x.id != base.NO_ATOM && !ids.contains(x.id.ix) { ids.insert(x.id.ix, n) }
+        if x.id != base.NO_ATOM && !index.ids.contains(x.id.ix) { index.ids.insert(x.id.ix, n) }
+        if d.has_attr(n, base.atom.ITEMREF) { has_refs = true }
         if d.has_attr(n, base.atom.ITEMSCOPE) && !d.has_attr(n, base.atom.ITEMPROP) { items.push(n) }
         let a = x.name
         if a == base.atom.HTML { m.language = base.own(attr_or(d, n, base.atom.LANG)) }
@@ -141,8 +153,18 @@ pub fn metadata_at(d: dom.Document, root: base.NodeId) -> str {
             else if m.published.is_empty() { m.published = micro_value(d, n, b) }
         }
     }
+    if has_refs && !items.is_empty() {
+        index.order = Vec.filled(d.nodes.len(), 0)
+        let rank: u32 = 0
+        at = root
+        while at.is_some() {
+            index.order[at.ix] = rank
+            rank += 1
+            at = d.next_in(at, root)
+        }
+    }
     let budget = 10 * d.nodes.len() + 1024
-    for item in items { m.microdata.push(micro(d, item, b, ids, 0, mut budget)) }
+    for item in items { m.microdata.push(micro(d, item, b, index, 0, mut budget)) }
     if m.title.is_empty() { m.title = fallback_meta(m, "title") }
     if m.description.is_empty() { m.description = fallback_meta(m, "description") }
     if m.canonical.is_empty() { m.canonical = url_value(b, fallback_meta(m, "url")) }
