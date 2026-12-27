@@ -278,6 +278,7 @@ priv fn journal_arrive(mut h: Host, doc: u32, how: Arrival, from: str, blank: bo
         if how is .Traverse { h.view_at(doc) { v => { v.form_restore = form.clone(); v.form_restore_url = e.url.clone() } } }
         let manual = e.manual
         h.view_at(doc) { v => v.manual_scroll = manual }
+        if how is .Reload { let to = e.scroll; h.view_at(doc) { v => v.scroll_due = .Some(to) } }
         j.set_entry(move now)
         h.came.insert(context, Came { how, from: .None })
     } else {
@@ -304,6 +305,7 @@ priv fn journal_address(mut h: Host, doc: u32, url: str) {
             h.view_at(doc) { v => { v.restore = .None; v.form_restore.clear(); v.form_restore_url = "" } }
             now.form.clear()
         }
+        h.view_at(doc) { v => { v.scroll_due = .None; v.scroll_pending = .None } }
         now.url = base.own(url)
         j.set_entry(move now)
     }
@@ -460,9 +462,32 @@ priv fn journal_scroll(mut h: Host) {
     save_form_state(mut h)
     let context = context_of(h, h.at)
     let p = h.view.scroll
+    let manual = h.view.manual_scroll
     let j = take_journal(mut h, h.at)
-    if j.entry(context, j.at) is .Some(e) && e.url == h.doc.url && e.doc == h.at && e.scroll != p { let now = e.to_owned(); now.scroll = p; j.set_entry(move now) }
+    if j.entry(context, j.at) is .Some(e) && e.url == h.doc.url && e.doc == h.at && (e.scroll != p || e.manual != manual) {
+        let now = e.to_owned()
+        now.scroll = p
+        now.manual = manual
+        j.set_entry(move now)
+    }
     put_journal(mut h, h.at, move j)
+}
+
+/// A page that was loaded again goes back to where it was scrolled, unless it does that by itself.
+priv fn reload_scroll(mut h: Host) {
+    let .Some(to) = std.mem.take(mut h.view.scroll_due) else { return }
+    if h.view.manual_scroll || to == h.view.scroll { return }
+    h.layout_for("scroll")
+    apply_reload_scroll(mut h, to)
+}
+
+/// Remember the same snap target as a normal scroll. Retry only if the
+/// document was too small, never to override an intentional snap offset.
+priv fn apply_reload_scroll(mut h: Host, to: base.Point) {
+    let clamped = within_range(h, .Viewport, to)
+    let end = snapped_end(mut h, .Viewport, clamped, false)
+    let _ = scroll_to(mut h, .Viewport, end)
+    if clamped != to { h.view.scroll_pending = .Some(to) }
 }
 
 /// Show entry `e` where document `doc` is: in that document if it was its, else by loading it again.

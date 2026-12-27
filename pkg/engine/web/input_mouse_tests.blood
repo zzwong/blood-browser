@@ -29,6 +29,56 @@ test "input: Chrome pointer order, focus, double click, trusted payloads" {
     assert p.evaluate("info")? == "\"60:30:1:0:1:mouse:true:true 60:30:2:0:1:mouse:true:true \""
 }
 
+test "input: mouse focus visibility follows the clicked control" {
+    let p = input_page("<button id=x>plain</button>")?
+    defer p.close()
+    for (markup, visible) in [("<button id=x>plain</button>", false), ("<input id=x type=checkbox>", false), ("<input id=x type=text>", true), ("<textarea id=x></textarea>", true), ("<div id=x contenteditable>editable</div>", true)] {
+        let _ = p.set_content("<style>#x{position:absolute;left:10px;top:10px;width:100px;height:40px;margin:0;padding:0;border:0}</style>$markup", "https://events.test/")
+        p.click_at(60.0, 30.0)?
+        assert p.evaluate("let e=document.querySelector('#x');e.matches(':focus')")? == "true"
+        assert p.evaluate("document.querySelector('#x').matches(':focus-visible')")? == if visible { "true" } else { "false" }
+    }
+    let _ = p.set_content("<style>#x{position:absolute;left:10px;top:10px;width:100px;height:40px}</style><button id=x onclick='this.blur();this.focus()'>refocus</button>", "https://events.test/")
+    p.click_at(60.0, 30.0)?
+    assert p.evaluate("document.querySelector('#x').matches(':focus-visible')")? == "false"
+}
+test "input: scripted focus hand-offs retain a visible indicator" {
+    let p = input_page("<input id=x><button id=y>next</button>")?
+    defer p.close()
+    p.click_at(60.0, 30.0)?
+    let _ = p.evaluate("document.querySelector('#y').focus()")?
+    assert p.evaluate("document.querySelector('#y').matches(':focus-visible')")? == "true"
+    let _ = p.set_content("<button id=x>override</button><button id=y>next</button>", "https://events.test/")
+    let _ = p.evaluate("document.querySelector('#x').focus({focusVisible:true});document.querySelector('#y').focus()")?
+    assert p.evaluate("document.querySelector('#y').matches(':focus-visible')")? == "true"
+    let _ = p.set_content("<style>#x{position:absolute;left:10px;top:10px;width:100px;height:40px}</style><button id=x>plain</button><button id=y>next</button>", "https://events.test/")
+    p.click_at(60.0, 30.0)?
+    assert p.evaluate("document.activeElement===document.querySelector('#x')&&!document.querySelector('#x').matches(':focus-visible')")? == "true"
+    let _ = p.evaluate("document.querySelector('#y').focus()")?
+    assert p.evaluate("document.activeElement===document.querySelector('#y')&&!document.querySelector('#y').matches(':focus-visible')")? == "true"
+    let _ = p.set_content("<style>#x{position:absolute;left:10px;top:10px;width:100px;height:40px}</style><button id=x>plain</button><button id=y>next</button>", "https://events.test/")
+    let _ = p.evaluate("document.querySelector('#x').onkeydown=()=>document.querySelector('#y').focus()")?
+    p.click_at(60.0, 30.0)?
+    assert p.evaluate("document.activeElement===document.querySelector('#x')&&!document.querySelector('#x').matches(':focus-visible')")? == "true"
+    p.press("A")?
+    assert p.evaluate("document.activeElement===document.querySelector('#y')&&document.querySelector('#y').matches(':focus-visible')")? == "true"
+    for event in ["keypress", "keyup"] {
+        let _ = p.set_content("<style>#x{position:absolute;left:10px;top:10px;width:100px;height:40px}</style><button id=x>plain</button><button id=y>next</button>", "https://events.test/")
+        let _ = p.evaluate("document.querySelector('#x').on${event}=()=>document.querySelector('#y').focus()")?
+        p.click_at(60.0, 30.0)?
+        assert p.evaluate("document.activeElement===document.querySelector('#x')&&!document.querySelector('#x').matches(':focus-visible')")? == "true"
+        p.press("A")?
+        assert p.evaluate("document.activeElement===document.querySelector('#y')&&document.querySelector('#y').matches(':focus-visible')")? == "true"
+    }
+}
+test "input: keyboard focus and focusVisible override keep their indicators" {
+    let p = input_page("<button id=x>keyboard</button><button id=y>override</button>")?
+    defer p.close()
+    p.press("Tab")?
+    assert p.evaluate("document.querySelector('#x').matches(':focus-visible')")? == "true"
+    let _ = p.evaluate("document.querySelector('#y').focus({focusVisible:true})")?
+    assert p.evaluate("document.querySelector('#y').matches(':focus-visible')")? == "true"
+}
 test "input: click preserves selection made by a focus handler" {
     let p = input_page("<input id=x value=12 onfocus='this.select()'>")?
     defer p.close()
@@ -55,6 +105,25 @@ test "input: a subsequent click moves the caret after focus selection" {
     p.click("#x")?
     assert p.evaluate("x.selectionStart===x.selectionEnd&&x.selectionStart>0")? == "true"
 }
+test "input: auto and hint popovers light-dismiss without dismissing manual or invoker targets" {
+    let p = input_page("<button id=open popovertarget=pop><span>open</span></button><button id=outside>outside</button><div id=pop popover style='position:absolute;top:100px'><button id=inside>inside</button></div><div id=manual popover=manual style='position:absolute;top:200px'>manual</div><div id=hint popover=hint style='position:absolute;top:300px'>hint</div>")?
+    defer p.close()
+    p.click("#open span")?
+    assert p.evaluate("pop.matches(':popover-open')")? == "true"
+    p.click("#inside")?
+    assert p.evaluate("pop.matches(':popover-open')")? == "true"
+    p.click("#open span")?
+    assert p.evaluate("!pop.matches(':popover-open')")? == "true"
+    p.click("#open")?
+    assert p.evaluate("pop.matches(':popover-open')")? == "true"
+    let _ = p.evaluate("outside.onclick=()=>pop.showPopover()")?
+    p.click("#outside")?
+    assert p.evaluate("pop.matches(':popover-open')")? == "true"
+    let _ = p.evaluate("outside.onclick=null;manual.showPopover();hint.showPopover()")?
+    p.click("#outside")?
+    assert p.evaluate("!pop.matches(':popover-open')&&!hint.matches(':popover-open')&&manual.matches(':popover-open')")? == "true"
+}
+
 test "input: preactivation runs before capture, canceled clicks roll back" {
     let p = input_page("<input type=checkbox id=x>")?
     defer p.close()
@@ -112,6 +181,40 @@ test "input: wheel may be canceled, passive listeners cannot cancel" {
     assert p.evaluate("n")? == "50"
     assert p.host.view.scroll.y == 50.0
 }
+test "input: wheel respects root overflow and keeps nested scroll containers usable" {
+    let p = input_page("<style>html{overflow:hidden}body{margin:0;width:2000px;height:2000px}.scroll{position:absolute;left:10px;top:10px;width:100px;height:100px;overflow:auto}.inner{width:500px;height:500px}</style><div class=scroll><div class=inner></div></div>")?
+    defer p.close()
+    p.scroll_at(60.0, 60.0, 50.0, 50.0)?
+    let scroller = p.find(".scroll")?
+    assert p.host.view.scroll == base.Point { x: 0.0, y: 0.0 }
+    assert scroll_offset(p.host, .Box(scroller)) == base.Point { x: 50.0, y: 50.0 }
+    p.scroll_at(400.0, 400.0, 50.0, 50.0)?
+    assert p.host.view.scroll == base.Point { x: 0.0, y: 0.0 }
+    let _ = p.set_content("<style>html{overflow:auto}body{margin:0;width:2000px;height:2000px}</style>", "https://events.test/")
+    p.scroll_at(400.0, 400.0, 50.0, 50.0)?
+    assert p.host.view.scroll == base.Point { x: 50.0, y: 50.0 }
+    // A visible root propagates the body's policy to the viewport.
+    let _ = p.set_content("<style>html{overflow:visible}body{margin:0;width:2000px;height:2000px;overflow:hidden}</style>", "https://events.test/")
+    p.scroll_at(400.0, 400.0, 50.0, 50.0)?
+    assert p.host.view.scroll == base.Point { x: 0.0, y: 0.0 }
+    // An explicit root auto policy wins over a hidden body policy.
+    let _ = p.set_content("<style>html{overflow:auto}body{margin:0;width:2000px;height:2000px;overflow:hidden}</style>", "https://events.test/")
+    p.scroll_at(400.0, 400.0, 50.0, 50.0)?
+    assert p.host.view.scroll == base.Point { x: 50.0, y: 50.0 }
+    // Visible is normalized to auto alongside a non-visible opposite axis.
+    // The root's hidden x axis locks x, while the normalized auto y axis scrolls.
+    let _ = p.set_content("<style>html{overflow-x:hidden;overflow-y:visible}body{margin:0;width:2000px;height:2000px;overflow-x:visible;overflow-y:hidden}</style>", "https://events.test/")
+    p.scroll_at(400.0, 400.0, 50.0, 50.0)?
+    assert p.host.view.scroll == base.Point { x: 0.0, y: 50.0 }
+    // A non-visible root axis keeps both viewport axes on the root policy.
+    let _ = p.set_content("<style>html{overflow-x:clip;overflow-y:visible}body{margin:0;width:2000px;height:2000px;overflow:hidden}</style>", "https://events.test/")
+    p.scroll_at(400.0, 400.0, 50.0, 50.0)?
+    assert p.host.view.scroll == base.Point { x: 0.0, y: 50.0 }
+    let _ = p.set_content("<style>body{margin:0;width:2000px;height:2000px}</style>", "https://events.test/")
+    p.scroll_at(400.0, 400.0, 50.0, 50.0)?
+    assert p.host.view.scroll == base.Point { x: 50.0, y: 50.0 }
+}
+
 test "input: clipboard and drag items retain file identity" {
     let p = input_page("<input type=file>")?
     defer p.close()

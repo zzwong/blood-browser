@@ -145,7 +145,7 @@ priv fn hydration_task(h: Host, t: u64) -> bool {
     for a in h.scheduler.alarms {
         if a.kind is .Idle { return true }
         if a.at > t + quiet_ns(h) { continue }
-        if a.kind is .Timer | .Animation | .FrameMessage | .Transfer | .WebData { return true }
+        if a.kind is .Timer | .Animation | .FrameMessage | .Transfer | .WebData | .Timed { return true }
         if a.kind is .Platform && a.handle != TIMING_TASK { return true }
     }
     false
@@ -226,6 +226,18 @@ priv fn awaits_answer(h: Host, heaps: Vec<js.Runtime>) -> bool {
     if h.scheduler.standing { return false }
     for id in h.loads.keys_view() { if h.loads.get_view(id) is .Some(r) && audible(h, id, r, heaps) { return true } }
     false
+}
+/// Script-bound requests that are still open when a result is returned.
+/// This is observational: unlike `stop_scripts`, it does not alter page work.
+pub fn pending_script_requests(h: Host) -> u32 {
+    let pending: u32 = 0
+    for id in h.loads.keys_view() {
+        if h.loads.get_view(id) is .Some(r) {
+            if r.what is .Bound { api, .. } && api == API_WS { continue }
+            if r.what is .Bound { .. } | .Script(_) { pending += 1 }
+        }
+    }
+    pending
 }
 
 /// The quiet horizon is an upper bound on the next turn, not a sleep.

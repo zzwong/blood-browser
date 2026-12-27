@@ -181,10 +181,12 @@ pub fn dispatch_event(mut rt: js.Runtime, target: Ref, h: Handle, trusted: bool)
     allowed
 }
 
-priv fn matching_listener(l: EventListenerRecord, capture: bool, name: str) -> Option<(js.Value, bool, bool, bool)> {
+priv fn matching_listener(l: EventListenerRecord, capture: bool, name: str, timed: bool) -> Option<(js.Value, bool, bool, bool)> {
     if l.removed || l.capture != capture { return .None }
     if l.handler {
-        if handler_event(l.name) != name { return .None }
+        // An animation's `onend` is for `endEvent`, that of speech for `end`.
+        let own = if timed && l.name is "begin" | "end" | "repeat" { l.name == handler_property(name) && l.name != name } else { handler_event(l.name) == name }
+        if !own { return .None }
     } else if l.name != name { return .None }
     .Some((l.callback, l.handler, l.once, l.passive))
 }
@@ -215,10 +217,11 @@ priv fn invoke_step(mut rt: js.Runtime, h: Handle, event: js.Value, name: str, p
     let delivered: view str = if alias.is_empty() { name } else { alias }
     if !alias.is_empty() { rt.host.slots.event.at[i].name = base.own(alias) }
     let key = event_key(step.invocation)
+    let timed = step.invocation.cls >= CLS_SVG_ANIMATION_ELEMENT && step.invocation.cls <= CLS_SVG_ANIMATION_ELEMENT_END
     for j in 0..end {
         // `document.open()` in a listener takes all listeners away.
         if j >= rt.host.events.lists[k].len() || rt.host.events.index.lookup(key) != .Some(k) { break }
-        let .Some((cb, handler, once, passive)) = matching_listener(rt.host.events.lists[k][j], capture, delivered) else { continue }
+        let .Some((cb, handler, once, passive)) = matching_listener(rt.host.events.lists[k][j], capture, delivered, timed) else { continue }
         rt.host.slots.event.at[i].passive = passive
         if !hears(rt, rt.host.slots.event.at[i].only, cb) { continue }
         if once { forget_listener(mut rt.host.events, k, j) }
@@ -258,6 +261,9 @@ priv fn handler_property(name: str) -> view str {
         "webkitAnimationEnd" => "webkitanimationend"
         "webkitAnimationIteration" => "webkitanimationiteration"
         "webkitTransitionEnd" => "webkittransitionend"
+        "beginEvent" => "begin"
+        "endEvent" => "end"
+        "repeatEvent" => "repeat"
         _ => name
     }
 }

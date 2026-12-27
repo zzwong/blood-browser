@@ -224,6 +224,8 @@ jobs:
             throw "Wrong version details: $($details.ProductName) $($details.ProductVersion)"
           }
           ./packaging/windows/test/install.ps1 -Exe $exe
+          ./packaging/windows/test/completion.ps1 -Exe $exe
+          powershell -NoProfile -ExecutionPolicy Bypass -File packaging/windows/test/completion.ps1 -Exe $exe
           node tests/smoke/smoke.mjs $exe --js
           node packaging/npm/test/windows.mjs
           node packaging/npm/pack.mjs --out packages --allow-missing --no-dry-run --win32-x64 $exe

@@ -327,7 +327,7 @@ priv fn zone_file(mut p: Page, name: str) -> Option<Vec<u8>> {
     .None
 }
 
-/// Use the time zone `name` from now on, "" for UTC. False when the system doesn't know it.
+/// Use the time zone `name` from now on, "" for UTC. Named zones need a readable Unix zoneinfo tree; fixed UTC and numeric offsets do not. False when unavailable.
 pub fn Page.set_zone(mut p: Page, name: str) -> bool {
     let zone = js.date.Zone.utc()
     let label = base.own(name)

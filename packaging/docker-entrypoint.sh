@@ -6,6 +6,7 @@
 set -eu
 case "${1:-cdp}" in
   cdp|api) mode=${1:-cdp}; [ $# -eq 0 ] || shift;;
+  --version|-V) exec blood-browser "$@";;
   -*) mode=cdp;;
   *) exec blood-browser "$@";;
 esac

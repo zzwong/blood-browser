@@ -20,7 +20,7 @@ Written by `tools/idl/gen.py`: members of `tools/idl/*.idl` with no Blood functi
 ## dom
 
 - **Text**: getBoxQuads(), convertQuadFromNode(), convertRectFromNode(), convertPointFromNode()
-- **Document**: xmlVersion (setter), xmlStandalone (setter), startViewTransition(), activeViewTransition, getBoxQuads(), convertQuadFromNode(), convertRectFromNode(), convertPointFromNode(), ariaNotify(), named properties
+- **Document**: xmlVersion (setter), xmlStandalone (setter), getBoxQuads(), convertQuadFromNode(), convertRectFromNode(), convertPointFromNode(), ariaNotify(), named properties
 - **HTMLDocument**: named properties
 - **XMLDocument**: named properties
 - **Element**: getBoxQuads(), convertQuadFromNode(), convertRectFromNode(), convertPointFromNode(), ariaNotify()
@@ -39,7 +39,7 @@ Written by `tools/idl/gen.py`: members of `tools/idl/*.idl` with no Blood functi
 - **MimeType**: type, description, suffixes, enabledPlugin
 - **VisibilityStateEntry**: name, entryType, startTime, duration
 - **Plugin**: name, description, filename, length, item(), namedItem(), indexed properties, named properties
-- **ViewTransition**: updateCallbackDone, ready, finished, skipTransition(), transitionRoot, waitUntil()
+- **ViewTransition**: transitionRoot, waitUntil()
 
 ## performance
 

@@ -79,6 +79,8 @@ priv fn start_scroll(mut rt: js.Runtime, plan: [(Scroller, base.Point)], behavio
     let legs: Vec<ScrollLeg> = []
     for step in plan {
         let s = step.0
+        // Explicitly staying at the current offset overrides a pending reload too.
+        if s is .Viewport { rt.host.view.scroll_pending = .None }
         let from = scroll_offset(rt.host, s)
         let aim = snapped_end(mut rt.host, s, step.1, false)
         let to = within_range(rt.host, s, aim)

@@ -324,6 +324,23 @@ priv fn rearrange(mut rt: Runtime, o: Value, n: u64, id: u32, a: Args) -> Value 
         let from = rt.to_position(rt.arg(a, 1), n, 0)?
         let end = rt.to_position(rt.arg(a, 2), n, n)?
         let count = std.num.min(n - lo, end.saturating_sub(from))
+        if count == 0 { return o }
+        // Argument conversion can change the array. Check it afterwards, then move holes
+        // with the values, in the same direction and polling intervals as the loop below.
+        let list = free_list(rt, o, n)
+        if list != 0 {
+            if lo == from { return o }
+            let first = list.to_u64() + 1
+            let done = 0u64
+            while done < count {
+                rt.poll()?
+                let size = std.num.min(count - done, 256)
+                let i = if lo > from { count - done - size } else { done }
+                rt.heap.copy_within(first + lo + i, first + from + i, size)
+                done += size
+            }
+            return o
+        }
         for j in 0..count {
             if j % 256 == 0 { rt.poll()? }
             let i = if lo > from { count - j - 1 } else { j }

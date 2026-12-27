@@ -236,6 +236,13 @@ priv fn call_html_block_0(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> 
                 let this = web.bind.this_node(mut rt, a, web.CLS_DOCUMENT, web.CLS_DOCUMENT_END)?
                 rt.ret = web.Document_get_selection(mut rt, this)
             }
+            96 => html_96(mut rt, a)?
+            // Document.activeViewTransition
+            97 => {
+                let this = web.bind.this_node(mut rt, a, web.CLS_DOCUMENT, web.CLS_DOCUMENT_END)?
+                let r = web.Document_active_view_transition(rt, this)
+                rt.ret = web.wrap_view_transition(mut rt, r)
+            }
             // Document.activeElement
             99 => {
                 let this = web.bind.this_node(mut rt, a, web.CLS_DOCUMENT, web.CLS_DOCUMENT_END)?
@@ -1379,9 +1386,8 @@ priv fn call_html_block_2(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> 
             688 => html_688(mut rt, a)?
             // HTMLEmbedElement.getSVGDocument
             695 => {
-                let _ = web.bind.this_ref(mut rt, a, web.CLS_HTML_EMBED_ELEMENT, web.CLS_HTML_EMBED_ELEMENT)?
-                let r = web.HTMLEmbedElement_get_svg_document()
-                rt.ret = web.wrap_node(mut rt, r)
+                let this = web.bind.this_node(mut rt, a, web.CLS_HTML_EMBED_ELEMENT, web.CLS_HTML_EMBED_ELEMENT)?
+                rt.ret = web.HTMLEmbedElement_get_svg_document(mut rt, this)?
             }
             // HTMLFieldSetElement.form
             706 => {
@@ -1920,20 +1926,18 @@ priv fn call_html_block_4(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> 
             }
             // HTMLObjectElement.contentDocument
             1205 => {
-                let _ = web.bind.this_ref(mut rt, a, web.CLS_HTML_OBJECT_ELEMENT, web.CLS_HTML_OBJECT_ELEMENT)?
-                let r = web.HTMLObjectElement_content_document()
-                rt.ret = web.wrap_node(mut rt, r)
+                let this = web.bind.this_node(mut rt, a, web.CLS_HTML_OBJECT_ELEMENT, web.CLS_HTML_OBJECT_ELEMENT)?
+                rt.ret = web.HTMLObjectElement_content_document(mut rt, this)?
             }
             // HTMLObjectElement.contentWindow
             1207 => {
-                let _ = web.bind.this_ref(mut rt, a, web.CLS_HTML_OBJECT_ELEMENT, web.CLS_HTML_OBJECT_ELEMENT)?
-                rt.ret = web.HTMLObjectElement_content_window()
+                let this = web.bind.this_node(mut rt, a, web.CLS_HTML_OBJECT_ELEMENT, web.CLS_HTML_OBJECT_ELEMENT)?
+                rt.ret = web.HTMLObjectElement_content_window(mut rt, this)?
             }
             // HTMLObjectElement.getSVGDocument
             1209 => {
-                let _ = web.bind.this_ref(mut rt, a, web.CLS_HTML_OBJECT_ELEMENT, web.CLS_HTML_OBJECT_ELEMENT)?
-                let r = web.HTMLObjectElement_get_svg_document()
-                rt.ret = web.wrap_node(mut rt, r)
+                let this = web.bind.this_node(mut rt, a, web.CLS_HTML_OBJECT_ELEMENT, web.CLS_HTML_OBJECT_ELEMENT)?
+                rt.ret = web.HTMLObjectElement_get_svg_document(mut rt, this)?
             }
             // HTMLObjectElement.willValidate
             1210 => {
@@ -3586,6 +3590,45 @@ priv fn call_html_block_8(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> 
                 let _ = web.bind.this_ref(mut rt, a, web.CLS_VIDEO_PLAYBACK_QUALITY, web.CLS_VIDEO_PLAYBACK_QUALITY)?
                 rt.ret = web.bind.uint(web.VideoPlaybackQuality_corrupted_video_frames())
             }
+            2096 => {
+                try {
+                    html_2096_do(mut rt, a)?
+                    let result = rt.ret
+                    rt.ret = rt.promise_of(result)?
+                } catch {
+                    js.Throw { v } => {
+                        rt.ret = web.rejected_call(mut rt, a, v)
+                    }
+                }
+            }
+            2098 => {
+                try {
+                    html_2098_do(mut rt, a)?
+                    let result = rt.ret
+                    rt.ret = rt.promise_of(result)?
+                } catch {
+                    js.Throw { v } => {
+                        rt.ret = web.rejected_call(mut rt, a, v)
+                    }
+                }
+            }
+            2100 => {
+                try {
+                    html_2100_do(mut rt, a)?
+                    let result = rt.ret
+                    rt.ret = rt.promise_of(result)?
+                } catch {
+                    js.Throw { v } => {
+                        rt.ret = web.rejected_call(mut rt, a, v)
+                    }
+                }
+            }
+            // ViewTransition.skipTransition
+            2102 => {
+                let this = web.bind.this_slot(mut rt, a, web.CLS_VIEW_TRANSITION, web.CLS_VIEW_TRANSITION)?
+                web.ViewTransition_skip_transition(mut rt, this)
+                rt.ret = js.UNDEFINED
+            }
             2106 => html_2106(mut rt, a)?
             2107 => html_2107(mut rt, a)?
             2112 => html_2112(mut rt, a)?
@@ -4233,6 +4276,16 @@ priv fn html_79(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 priv fn html_85_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_node(mut rt, a, web.CLS_DOCUMENT, web.CLS_DOCUMENT_END)?
     rt.ret = web.Document_exit_fullscreen(mut rt, this)?
+}
+
+/// Document.startViewTransition
+@inline(never)
+priv fn html_96(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+    let this = web.bind.this_node(mut rt, a, web.CLS_DOCUMENT, web.CLS_DOCUMENT_END)?
+    let v0 = web.bind.arg(rt, a, 0)
+    let x0: js.Value = if v0 == js.UNDEFINED { js.NULL } else { v0 }
+    let r = web.Document_start_view_transition(mut rt, this, x0)?
+    rt.ret = web.wrap_view_transition(mut rt, r)
 }
 
 /// ShadowRoot.setHTMLUnsafe
@@ -7216,7 +7269,7 @@ priv fn html_1454(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 priv fn html_1456(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_node(mut rt, a, web.CLS_HTML_TABLE_ELEMENT, web.CLS_HTML_TABLE_ELEMENT)?
     let ce = web.bind.ce_enter(mut rt)
-    web.HTMLTableElement_delete_caption(mut rt.host.doc, this)
+    web.HTMLTableElement_delete_caption(mut rt, this)
     web.bind.ce_leave(mut rt, ce)
     rt.ret = js.UNDEFINED
 }
@@ -7240,7 +7293,7 @@ priv fn html_1458(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 priv fn html_1460(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_node(mut rt, a, web.CLS_HTML_TABLE_ELEMENT, web.CLS_HTML_TABLE_ELEMENT)?
     let ce = web.bind.ce_enter(mut rt)
-    web.HTMLTableElement_delete_t_head(mut rt.host.doc, this)
+    web.HTMLTableElement_delete_t_head(mut rt, this)
     web.bind.ce_leave(mut rt, ce)
     rt.ret = js.UNDEFINED
 }
@@ -7264,7 +7317,7 @@ priv fn html_1462(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 priv fn html_1464(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_node(mut rt, a, web.CLS_HTML_TABLE_ELEMENT, web.CLS_HTML_TABLE_ELEMENT)?
     let ce = web.bind.ce_enter(mut rt)
-    web.HTMLTableElement_delete_t_foot(mut rt.host.doc, this)
+    web.HTMLTableElement_delete_t_foot(mut rt, this)
     web.bind.ce_leave(mut rt, ce)
     rt.ret = js.UNDEFINED
 }
@@ -8830,6 +8883,27 @@ priv fn html_2061(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let v0 = web.bind.arg(rt, a, 0)
     let x0: u32 = web.bind.to_u32(mut rt, v0)?
     rt.ret = web.bind.number(web.TimeRanges_end(mut rt, x0)?)
+}
+
+/// ViewTransition.updateCallbackDone
+@inline(never)
+priv fn html_2096_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+    let this = web.bind.this_slot(mut rt, a, web.CLS_VIEW_TRANSITION, web.CLS_VIEW_TRANSITION)?
+    rt.ret = web.ViewTransition_update_callback_done(rt, this)
+}
+
+/// ViewTransition.ready
+@inline(never)
+priv fn html_2098_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+    let this = web.bind.this_slot(mut rt, a, web.CLS_VIEW_TRANSITION, web.CLS_VIEW_TRANSITION)?
+    rt.ret = web.ViewTransition_ready(rt, this)
+}
+
+/// ViewTransition.finished
+@inline(never)
+priv fn html_2100_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+    let this = web.bind.this_slot(mut rt, a, web.CLS_VIEW_TRANSITION, web.CLS_VIEW_TRANSITION)?
+    rt.ret = web.ViewTransition_finished(rt, this)
 }
 
 /// new XMLSerializer

@@ -1,8 +1,7 @@
 // Members of documents, elements and their events that Chrome has and no standard file here lists: the aliases with
 // a `webkit` prefix, what old scripts still call, and small standards that hang off `document`.
-// Left out on purpose, because scripts test for them and then need them to work: view transitions (every page
-// checks for `startViewTransition` and does the update itself without it, which is what we'd show anyway),
-// `browsingTopics`, `featurePolicy`, `documentPictureInPicture`, `fragmentDirective`.
+// Left out on purpose: `browsingTopics`, `featurePolicy`, `documentPictureInPicture`, and
+// `fragmentDirective`.
 
 // ---- fullscreen, prefixed ----
 partial interface Document {

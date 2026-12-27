@@ -607,3 +607,29 @@ test "a repeated fetch cannot restart the network idle settle clock" {
         assert o.ok() && o.notes.contains("page did not settle") && std.text.from_utf8(o.body)? == "true"
     }
 }
+
+
+test "job timezone controls Date and Intl across DST" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+    let j = Job { what:.Evaluate, html:.Some("<p>x"), source:"[Intl.DateTimeFormat().resolvedOptions().timeZone,new Date(1704067200000).getHours(),new Date(1720051200000).getHours()]", timezone:"America/New_York" }
+    let o = render(j)
+    assert std.bytes.to_str(o.body)? == "[\"America/New_York\",19,20]"
+    }
+}
+
+test "invalid job timezone fails without changing UTC default" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+    let bad = render(Job { what:.Evaluate, html:.Some("<p>x"), source:"1", timezone:"Not/AZone" })
+    assert bad.fail is .BadJob
+    let utc = render(Job { what:.Evaluate, html:.Some("<p>x"), source:"Intl.DateTimeFormat().resolvedOptions().timeZone" })
+    assert std.bytes.to_str(utc.body)? == "\"UTC\""
+    }
+}
+
+
+test "timezone reaches an iframe before its first dispatched task" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let o = render(Job { what:.Evaluate, timezone:"Asia/Tokyo", source:"let f=document.createElement('iframe');document.body.append(f);[f.contentWindow.eval('new Date(0).getHours()'),f.contentWindow.eval('Intl.DateTimeFormat().resolvedOptions().timeZone')]", html:.Some("<body>") })
+        assert std.bytes.to_str(o.body)? == "[9,\"Asia/Tokyo\"]"
+    }
+}

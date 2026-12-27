@@ -90,3 +90,9 @@ test "one-shot jobs default to settled; explicit lifecycle waits remain opt-in" 
     assert read_until("settled-virtual")? == .SettledVirtual
     assert read_until("domcontentloaded")? == .DomReady
 }
+
+
+test "timezone is accepted as a job field" {
+    let r = read_request(.Evaluate, r#"{"html":"<p>x","script":"1","timezone":"Asia/Tokyo"}"#, "")?
+    assert r.job.timezone == "Asia/Tokyo"
+}

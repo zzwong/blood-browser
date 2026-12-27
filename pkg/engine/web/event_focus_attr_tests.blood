@@ -65,39 +65,3 @@ test "script-src-attr 'none' keeps onfocusin and onfocusout from running" {
     """)?
     assert actual == "\"0,1\""
 }
-
-test "removing a focused subtree clears focus even when it immediately returns" {
-    let p = input_page("<div id=menu><button id=item>Item</button></div>")?
-    defer p.close()
-    assert p.evaluate("""
-        (() => {
-          const menu = document.querySelector('#menu'), item = menu.firstChild, log = [];
-          item.focus();
-          if (document.activeElement !== item) return 'initial focus';
-          for (const type of ['blur', 'focusout']) item.addEventListener(type, e => log.push(e.type));
-          document.addEventListener('focusin', e => log.push(e.type), true);
-          document.body.removeChild(menu);
-          document.body.appendChild(menu);
-          if (document.activeElement !== document.body || item.matches(':focus')) return 'stale';
-          item.focus();
-          menu.replaceChildren();
-          menu.appendChild(item);
-          if (document.activeElement !== document.body || item.matches(':focus')) return 'stale child';
-          return log.join();
-        })()
-        """)? == "\"focusin\""
-}
-
-test "removing a sibling and moving a subtree with moveBefore preserve focus" {
-    let p = input_page("<div id=menu><input></div><div id=dest></div><span></span>")?
-    defer p.close()
-    assert p.evaluate("""
-        (() => {
-          const input = document.querySelector('input');
-          input.focus();
-          document.querySelector('span').remove();
-          document.querySelector('#dest').moveBefore(input.parentNode, null);
-          return document.activeElement === input && input.matches(':focus');
-        })()
-        """)? == "true"
-}

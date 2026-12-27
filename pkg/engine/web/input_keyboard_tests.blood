@@ -24,7 +24,7 @@ test "input: Chrome key order, cancelable beforeinput, value and caret" {
 }
 
 test "input: Tab order, Enter submits and Escape cancels a dialog" {
-    let p = input_page("<dialog open><form><input id=x tabindex=2><button tabindex=1>Go</button></form></dialog>")?
+    let p = input_page("<dialog open closedby=closerequest><form><input id=x tabindex=2><button tabindex=1>Go</button></form></dialog>")?
     defer p.close()
     let _ = p.evaluate("""
     var submitted=false;
@@ -38,6 +38,89 @@ test "input: Tab order, Enter submits and Escape cancels a dialog" {
     assert p.evaluate("submitted")? == "true"
     p.press("Escape")?
     assert !p.host.doc.has_attr(p.find("dialog")?, base.atom.OPEN)
+}
+
+test "input: Tab continues from a negative tabindex focus, in both directions" {
+    let p = input_page("<a id=top href=#x>top</a><h2 id=heading tabindex=-1>heading</h2><button id=disabled disabled>disabled</button><button id=hidden hidden>hidden</button><button id=next>next</button>")?
+    defer p.close()
+    let _ = p.evaluate("heading.focus()")?
+    p.press("Tab")?
+    assert p.evaluate("document.activeElement.id")? == "\"next\""
+    let _ = p.evaluate("heading.focus()")?
+    p.press("Shift+Tab")?
+    assert p.evaluate("document.activeElement.id")? == "\"top\""
+}
+
+test "input: Tab keeps the positive tabindex ordering from an ordinary stop" {
+    let p = input_page("<a id=top href=#x>top</a><h2 id=heading tabindex=-1>heading</h2><button id=positive tabindex=1>positive</button><button id=disabled disabled>disabled</button><button id=hidden hidden>hidden</button><button id=next>next</button>")?
+    defer p.close()
+    let _ = p.evaluate("document.getElementById('top').focus();document.activeElement.id==='top'")?
+    p.press("Tab")?
+    assert p.evaluate("document.activeElement.id")? == "\"next\""
+    let _ = p.evaluate("document.getElementById('next').focus();document.activeElement.id==='next'")?
+    p.press("Shift+Tab")?
+    assert p.evaluate("document.activeElement.id")? == "\"top\""
+}
+
+test "input: negative tabindex follows document order, not tabindex sorting" {
+    let p = input_page("<a id=top href=#x>top</a><h2 id=heading tabindex=-1>heading</h2><button id=normal>normal</button><button id=positive tabindex=1>positive</button>")?
+    defer p.close()
+    let _ = p.evaluate("document.getElementById('heading').focus();document.activeElement.id==='heading'")?
+    p.press("Tab")?
+    assert p.evaluate("document.activeElement.id")? == "\"normal\""
+    let _ = p.evaluate("document.getElementById('heading').focus();document.activeElement.id==='heading'")?
+    p.press("Shift+Tab")?
+    assert p.evaluate("document.activeElement.id")? == "\"top\""
+}
+
+test "input: negative tabindex enters a shadow tree in sequential order" {
+    let p = input_page("<a id=top href=#x>top</a><h2 id=heading tabindex=-1>heading</h2><div id=host></div><button id=next>next</button>")?
+    defer p.close()
+    let _ = p.evaluate("host.attachShadow({mode:'open'}).innerHTML='<button id=shadow>shadow</button>';document.getElementById('heading').focus();document.activeElement.id==='heading'")?
+    p.press("Tab")?
+    assert p.evaluate("host.shadowRoot.activeElement.id")? == "\"shadow\""
+    let _ = p.evaluate("document.getElementById('next').focus();document.activeElement.id==='next'")?
+    p.press("Shift+Tab")?
+    assert p.evaluate("host.shadowRoot.activeElement.id")? == "\"shadow\""
+}
+
+test "input: negative tabindex reaches the document boundary instead of wrapping" {
+    let p = input_page("<h2 id=first tabindex=-1>first</h2><button id=middle>middle</button><h2 id=last tabindex=-1>last</h2>")?
+    defer p.close()
+    let _ = p.evaluate("document.getElementById('last').focus()")?
+    p.press("Tab")?
+    assert p.evaluate("document.activeElement === document.body")? == "true"
+    let _ = p.evaluate("document.getElementById('first').focus()")?
+    p.press("Shift+Tab")?
+    assert p.evaluate("document.activeElement === document.body")? == "true"
+}
+
+test "input: assigned headings occupy their slot and excluded hosts are skipped" {
+    let p = input_page("<button id=prior>before</button><div id=host><h2 id=heading tabindex=-1>Heading</h2></div><button id=next>next</button>")?
+    defer p.close()
+    let _ = p.evaluate("host.attachShadow({mode:'open'}).innerHTML='<slot></slot><button id=after>after</button>';heading.focus()")?
+    p.press("Shift+Tab")?
+    assert p.evaluate("document.activeElement.id")? == "\"prior\""
+    let _ = p.evaluate("heading.focus()")?
+    p.press("Tab")?
+    assert p.evaluate("host.shadowRoot.activeElement.id")? == "\"after\""
+    let _ = p.evaluate("prior.tabIndex=-1; host.tabIndex=-1; prior.focus()")?
+    p.press("Tab")?
+    assert p.evaluate("document.activeElement.id")? == "\"next\""
+}
+
+test "input: manual slot Tab follows the button that has a layout box" {
+    let p = input_page("<h2 id=heading tabindex=-1>heading</h2><div id=host><button id=assigned>assigned</button></div><button id=next>next</button>")?
+    defer p.close()
+    let _ = p.evaluate("""
+        const r=host.attachShadow({mode:'open',slotAssignment:'manual'});
+        r.innerHTML='<slot><button id=fallback>fallback</button></slot>';
+        r.querySelector('slot').assign(assigned);
+        globalThis.visible=assigned.getBoundingClientRect().width>0 ? assigned : r.querySelector('button');
+        heading.focus();
+        """)?
+    p.press("Tab")?
+    assert p.evaluate("(host.shadowRoot.activeElement || document.activeElement)===visible")? == "true"
 }
 
 test "input: execCommand replaces the current selection and fires only input" {
@@ -100,4 +183,176 @@ test "beforeinput expands deletions in editors and returns no ranges for form fi
     let _ = p.evaluate("f.focus()")?
     p.press("a")?
     assert p.evaluate("log.join()")? == "\"2-3,3-4,3-3,empty\""
+}
+
+
+test "input: Escape observes closedby, cancellation and manual close" {
+    let p = input_page("<dialog id=d closedby=none><button>inside</button></dialog>")?
+    defer p.close()
+    let _ = p.evaluate("d.showModal();globalThis.initial=[d.getAttribute('closedby'),d.closedBy].join(':')")?
+    assert p.evaluate("initial")? == "\"none:none\""
+    p.press("Escape")?
+    assert p.evaluate("d.open")? == "true"
+    p.user_gesture()
+    let _ = p.evaluate("d.setAttribute('closedby','closerequest');d.addEventListener('cancel',e=>e.preventDefault(),{once:true})")?
+    p.press("Escape")?
+    assert p.evaluate("d.open")? == "true"
+    p.press("Escape")?
+    assert p.evaluate("d.open")? == "false"
+    let _ = p.evaluate("d.setAttribute('closedby','any');d.showModal();d.close()")?
+    assert p.evaluate("d.open")? == "false"
+}
+
+test "input: Escape targets the foreground modal before unrelated modeless dialogs" {
+    let p = input_page("<dialog id=front></dialog><dialog id=behind></dialog><dialog open id=other></dialog>")?
+    defer p.close()
+    p.user_gesture()
+    let _ = p.evaluate("behind.showModal()")?
+    p.user_gesture()
+    let _ = p.evaluate("front.showModal();front.addEventListener('cancel',e=>e.preventDefault(),{once:true})")?
+    p.user_gesture()
+    p.press("Escape")?
+    assert p.evaluate("[front.open,behind.open,other.open]")? == "[true,true,true]"
+    p.press("Escape")?
+    assert p.evaluate("[front.open,behind.open,other.open]")? == "[false,true,true]"
+    p.press("Escape")?
+    assert p.evaluate("[front.open,behind.open,other.open]")? == "[false,false,true]"
+}
+
+test "input: newer dialog inside a modal receives Escape, including cancellation" {
+    let p = input_page("<dialog id=outer><dialog closedby=closerequest id=child></dialog></dialog>")?
+    defer p.close()
+    p.user_gesture()
+    let _ = p.evaluate("outer.showModal();child.show();child.addEventListener('cancel',e=>e.preventDefault(),{once:true})")?
+    p.user_gesture()
+    p.press("Escape")?
+    assert p.evaluate("[child.open,outer.open]")? == "[true,true]"
+    p.press("Escape")?
+    assert p.evaluate("[child.open,outer.open]")? == "[false,true]"
+}
+
+test "input: newest modeless dialog can block Escape regardless of DOM order" {
+    let p = input_page("<button id=first>one</button><button id=second>two</button><dialog id=newer closedby=none></dialog><dialog id=older closedby=closerequest></dialog>")?
+    defer p.close()
+    let _ = p.evaluate("first.onclick=()=>older.show();second.onclick=()=>newer.show()")?
+    p.click("#first")?
+    p.click("#second")?
+    p.press("Escape")?
+    assert p.evaluate("[older.open,newer.open]")? == "[true,true]"
+    let _ = p.evaluate("newer.close()")?
+    p.press("Escape")?
+    assert p.evaluate("older.open")? == "false"
+}
+
+test "input: Escape groups skip disabled watchers and stop before older groups" {
+    let p = input_page("<button id=x>open</button><dialog closedby=closerequest id=a></dialog><dialog closedby=closerequest id=b></dialog><dialog closedby=none id=c></dialog>")?
+    defer p.close()
+    let _ = p.evaluate("x.onclick=()=>{a.show();b.show();c.show();b.oncancel=e=>e.preventDefault()}")?
+    p.click("#x")?
+    p.press("Escape")?
+    assert p.evaluate("[a.open,b.open,c.open]")? == "[true,false,true]"
+}
+
+test "input: insertion starts a dialog watcher, editing open does not, reconnect starts another" {
+    let p = input_page("<dialog id=a closedby=closerequest></dialog>")?
+    defer p.close()
+    p.user_gesture()
+    let _ = p.evaluate("a.show();document.body.insertAdjacentHTML('beforeend','<dialog open id=b closedby=closerequest></dialog>');a.setAttribute('open','same')")?
+    p.press("Escape")?
+    assert p.evaluate("[a.open,b.open]")? == "[true,false]"
+    p.user_gesture()
+    let _ = p.evaluate("b.show()")?
+    p.user_gesture()
+    let _ = p.evaluate("const saved=a;saved.remove();document.body.prepend(saved)")?
+    p.press("Escape")?
+    assert p.evaluate("[a.open,b.open]")? == "[false,true]"
+}
+
+test "input: Escape dispatch snapshot excludes a dialog reopened by cancel" {
+    let p = input_page("<dialog open id=a closedby=closerequest></dialog><dialog open id=b closedby=closerequest></dialog>")?
+    defer p.close()
+    let _ = p.evaluate("b.oncancel=()=>{a.close();a.show()}")?
+    p.press("Escape")?
+    assert p.evaluate("[a.open,b.open]")? == "[true,false]"
+}
+
+test "input: distinct key gestures give modeless dialogs separate Escape groups" {
+    let p = input_page("<dialog id=a closedby=closerequest></dialog><dialog id=b closedby=closerequest></dialog>")?
+    defer p.close()
+    let _ = p.evaluate("document.onkeydown=e=>{if(e.key==='x')a.show();if(e.key==='y')b.show()}")?
+    p.press("x")?
+    p.press("y")?
+    assert p.evaluate("[a.open,b.open]")? == "[true,true]"
+    p.press("Escape")?
+    assert p.evaluate("[a.open,b.open]")? == "[true,false]"
+}
+
+test "input: opening a new document retires dialogs from the old tree" {
+    let p = input_page("<dialog id=old>before</dialog>")?
+    defer p.close()
+    let _ = p.evaluate("globalThis.saved=old;old.showModal()")?
+    p.user_gesture()
+    let _ = p.evaluate("""
+        document.open();
+        document.write('<body><dialog id=fresh open closedby=closerequest>after</dialog>');
+        document.close();
+        globalThis.veto=false;
+        fresh.oncancel=e=>{veto=e.cancelable;e.preventDefault()};
+        """)?
+    p.press("Escape")?
+    assert p.evaluate("[saved.matches(':modal'),veto,fresh.open]")? == "[false,true,true]"
+}
+
+test "input: a targeted key gesture covers dialogs opened by focus handlers" {
+    let p = input_page("<dialog id=a open closedby=closerequest></dialog><button id=k>press</button><dialog id=b closedby=closerequest></dialog>")?
+    defer p.close()
+    let _ = p.evaluate("k.addEventListener('focus',()=>b.show(),{once:true})")?
+    p.press_on("#k", "x")?
+    assert p.evaluate("[a.open,b.open]")? == "[true,true]"
+    p.press("Escape")?
+    assert p.evaluate("[a.open,b.open]")? == "[true,false]"
+}
+
+test "input: restoring focus can change cancellation for the next close request" {
+    let p = input_page("<dialog id=a closedby=closerequest><input id=f autofocus></dialog><dialog id=b closedby=closerequest><button>inside</button></dialog>")?
+    defer p.close()
+    let _ = p.evaluate("""
+        globalThis.log=[];
+        f.onfocus=()=>b.show();
+        b.oncancel=e=>{log.push(e.cancelable)};
+        a.oncancel=e=>{log.push(e.cancelable);e.preventDefault()};
+        a.show();
+        """)?
+    assert p.evaluate("[a.open,b.open]")? == "[true,true]"
+    p.user_gesture()
+    p.press("Escape")?
+    assert p.evaluate("[a.open,b.open,log]")? == "[false,true,[true,false]]"
+}
+
+test "input: focus behind a modal cannot open another dialog before Escape" {
+    let p = input_page("<button id=k>behind</button><dialog id=a><input autofocus></dialog><dialog id=b></dialog>")?
+    defer p.close()
+    let _ = p.evaluate("a.showModal();k.onfocus=()=>b.showModal();k.focus()")?
+    assert p.evaluate("[a.open,b.open]")? == "[true,false]"
+    p.press("Escape")?
+    assert p.evaluate("[a.open,b.open]")? == "[false,false]"
+}
+
+test "input: deleting a table part retires its dialogs before Escape" {
+    for (target, action) in [("td", "t.deleteRow(0)"), ("td", "t.rows[0].deleteCell(0)"),
+        ("td", "t.tHead.deleteRow(0)"), ("td", "t.deleteTHead()"),
+        ("tfoot", "t.deleteTFoot()"), ("caption", "t.deleteCaption()")] {
+        let p = input_page("<dialog id=a open closedby=closerequest></dialog><table id=t><caption></caption><thead><tr><td></td></tr></thead><tfoot></tfoot></table>")?
+        defer p.close()
+        p.user_gesture()
+        let _ = p.evaluate("""
+            globalThis.saved=document.createElement('dialog');
+            t.querySelector('$target').append(saved);
+            saved.showModal();
+            $action;
+            """)?
+        assert p.evaluate("[saved.isConnected,saved.matches(':modal'),a.open]")? == "[false,false,true]"
+        p.press("Escape")?
+        assert p.evaluate("a.open")? == "false"
+    }
 }

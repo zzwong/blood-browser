@@ -32,9 +32,9 @@ export function speed(dir, change = {}) {
   }));
   return dir;
 }
-export function full(dir, { quick = false, steal = 0.001, drop, wait = 'load' } = {}) {
+export function full(dir, { quick = false, steal = 0.001, drop, wait = 'load', row = (r) => r } = {}) {
   const rows = ['cold small', 'screenshot gen/a', 'screenshot gen/b'].flatMap((cell, k) => ['blood', 'shell', 'chrome'].flatMap((name, j) =>
-    [1, 2, 9].map((v, i) => ({ cell, name, i, ms: v * (j + 1) + k, pssMiB: v, perPageCpuSec: v / 1000 })))).filter((r) => r.name !== drop);
+    [1, 2, 9].map((v, i) => ({ cell, name, i, ms: v * (j + 1) + k, pssMiB: v, perPageCpuSec: v / 1000 })))).filter((r) => r.name !== drop).map(row);
   put(path.join(dir, 'full'), 'raw.jsonl', jsonl([{ ...about, quick, mode: '--full', reps: 3, wait }, ...rows, { end: 'now', steal }]));
   put(path.join(dir, 'full'), 'gates.json', JSON.stringify([{ id: 'small', pass: true }, { id: 'gen/a', pass: true }, { id: 'gen/b', pass: true }, { id: 'gen/c', pass: false }]));
   return dir;

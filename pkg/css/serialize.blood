@@ -99,10 +99,16 @@ priv fn long_text(s: Styles, id: u32, prop_id: u16) -> str {
             return display_text(b.display)
         }
         prop.CONTENT_VISIBILITY => {
+            // Used flags decide whether layout may skip the contents. CSSOM
+            // reports the resolved longhand even where that cannot happen.
+            if id < s.resolved.len() {
+                if read_field(s.resolved[id].props,p) is .Some(Val.Kw(k)) {
+                    if k == kw.AUTO { return "auto" }
+                    if k == kw.HIDDEN { return "hidden" }
+                }
+            }
             if b.content_visibility_auto { return "auto" }
-            // Inline and boxless elements cannot skip layout. The resolved
-            // longhand is still hidden when read from CSSOM.
-            if b.content_visibility_hidden || (id < s.resolved.len() && read_field(s.resolved[id].props,p) is .Some(Val.Kw(kw.HIDDEN))) { return "hidden" }
+            if b.content_visibility_hidden { return "hidden" }
             return "visible"
         }
         prop.OVERFLOW_X => return overflow_text(b.overflow_x)

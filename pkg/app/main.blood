@@ -40,6 +40,7 @@ pub fn main() -> u8 {
                 if wants_driver(args) { std.sys.Stdio.write_out(DRIVER_HELP)?; return 0 }
                 if wants_cdp(args) { std.sys.Stdio.write_out(CDP_HELP)?; return 0 }
             }
+            if chrome_pdf_args(args)? is .Some(pdf) { return command(pdf, entered)? }
             if wants_driver(args) || wants_cdp(args) {
                 if std.os.target() is .Windows { std.sys.Stdio.eprintln("blood-browser: CDP and WebDriver servers are not available in the experimental Windows build"); return 2 }
                 if wants_driver(args) { return cdp_serve(driver_config(args, std.sys.Env.var("BLOOD_BROWSER_TOKEN") ?? "")?)? }

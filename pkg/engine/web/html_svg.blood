@@ -119,7 +119,7 @@ priv fn svg_drawn(mut rt: js.Runtime, n: base.NodeId, m: base.Affine, depth: u32
         c = rt.host.doc.at(c).next
     }
 }
-priv fn SVGURIReference_link(d: dom.Document, n: base.NodeId) -> str { let s = ha(d, n, "href"); base.own(if s == "" { ha(d, n, "xlink:href") } else { s }) }
+priv fn SVGURIReference_link(d: dom.Document, n: base.NodeId) -> str { base.own(d.attr(n, base.atom.HREF) ?? d.attr_in(n, base.atom.HREF, .XLink) ?? "") }
 /// What the `transform` attribute says.
 priv fn svg_local(d: dom.Document, n: base.NodeId) -> base.Affine {
     let m = DOMMatrixReadOnly {}

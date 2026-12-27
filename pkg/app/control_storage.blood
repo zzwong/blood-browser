@@ -85,8 +85,7 @@ priv fn platform_storage(mut c: Cdp, mut p: web.Page, session: u32, method: str,
     .None
 }
 
-priv fn storage_notices(mut c: Cdp, mut p: web.Page) {
-    let notes = p.host.take_storage_notices()
+pub fn storage_notices(mut c: Cdp, notes: Vec<web.StorageNotice>) {
     for note in notes {
         let sid = "{\"securityOrigin\":${q(note.origin)},\"storageKey\":${q("${note.origin}/")},\"isLocalStorage\":${!note.session}}"
         let params = "{\"storageId\":$sid"

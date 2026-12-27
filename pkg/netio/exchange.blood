@@ -76,6 +76,11 @@ pub fn Io.job_send(mut io: Io, j: u32) needs { std.sys.Fs, std.sys.Net, std.sys.
     if io.jobs[ji].url.host.is_empty() { io.job_fail(j, .BadUrl, "the URL has no host"); return }
     let host = io.jobs[ji].url.host.clone()
     if !origin_allowed(io.config,io.jobs[ji].url) { io.job_fail(j,.Blocked,"Origin outside the configured allowlist"); return }
+    // Both cache hits and inspected network redirects pass through here.
+    if io.jobs[ji].hops > 0 && io.jobs[ji].req.object_policy is .Some(policy) && !policy.allows(io.jobs[ji].url) {
+        io.job_fail(j, .Blocked, "Object redirect blocked by Content Security Policy")
+        return
+    }
     if host_in_list(bare_host(host), io.config.block_hosts) { io.job_fail(j, .Blocked, "$host is blocked"); return }
     let port = io.jobs[ji].url.port ?? (if scheme == "https" { 443 } else { 80 })
     if io.jobs[ji].url.port is .Some(p) {

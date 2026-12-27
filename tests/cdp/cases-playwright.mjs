@@ -1,5 +1,6 @@
 // Scripts as a Playwright user writes them: see cases-puppeteer.mjs.
 import fs from 'node:fs';
+import { serve } from './server.mjs';
 export const cases = [];
 const t = (name, fn, opts = {}) => cases.push({ name, fn, ...opts });
 const size = b => [b.readUInt32BE(16), b.readUInt32BE(20)];
@@ -71,6 +72,39 @@ t('getAttribute, innerHTML, inputValue', async ({ page, base, eq }) => { await p
 t('click', async ({ page, base, eq }) => { await page.goto(base + '/button'); await page.click('#b'); await page.getByRole('button').click(); eq(await page.textContent('#b'), 'clicked 2'); });
 t('double click', async ({ page, base, ok }) => { await page.goto(base + '/mouse'); await page.dblclick('#pad', { position: { x: 10, y: 20 } }); const l = await page.evaluate(() => log); ok(l.includes('dblclick@10,20/0') && l.filter(x => x.startsWith('click')).length === 2, l.join()); });
 t('right click and modifiers', async ({ page, base, ok, eq }) => { await page.goto(base + '/mouse'); await page.evaluate(() => pad.addEventListener('click', e => { window.shift = e.shiftKey; })); await page.click('#pad', { modifiers: ['Shift'] }); eq(await page.evaluate(() => window.shift), true); await page.click('#pad', { button: 'right', position: { x: 5, y: 5 } }); ok((await page.evaluate(() => log)).includes('contextmenu@5,5/2')); });
+t('popover light dismissal respects primary presses and disabled form controls', async ({ page, eq }) => {
+  await page.setContent(`<button id=open popovertarget=pop>open</button><button id=outside>outside</button><button id=disabled disabled>disabled</button><fieldset disabled><button id=fieldset>fieldset</button></fieldset><input id=late type=checkbox onmouseup="this.disabled=true"><div id=pop popover>popover</div><script>window.disabledEvents=[]; for (const id of ['disabled','fieldset']) for (const type of ['pointerdown','mousedown','pointerup','mouseup','click']) document.getElementById(id).addEventListener(type,()=>disabledEvents.push(id+':'+type));</script>`);
+  await page.click('#open'); await page.click('#disabled', { force: true });
+  eq(await page.evaluate(() => [pop.matches(':popover-open'), disabledEvents]), [false, ['disabled:pointerdown','disabled:pointerup']]);
+  await page.click('#open'); await page.click('#fieldset', { force: true });
+  eq(await page.evaluate(() => [pop.matches(':popover-open'), disabledEvents]), [false, ['disabled:pointerdown','disabled:pointerup','fieldset:pointerdown','fieldset:pointerup']]);
+  await page.click('#late'); eq(await page.evaluate(() => [late.disabled, late.checked]), [true, false]);
+  await page.setContent(`<button id=cap disabled>cap</button><script>window.captureEvents=[]; for (const type of ['pointerdown','gotpointercapture','pointerup','lostpointercapture','mousedown','mouseup','click']) cap.addEventListener(type, e => { captureEvents.push(type); if (type === 'pointerdown') cap.setPointerCapture(e.pointerId); });</script>`);
+  await page.click('#cap', { force: true }); eq(await page.evaluate(() => captureEvents), ['pointerdown','gotpointercapture','pointerup','lostpointercapture']);
+  await page.setContent(`<button id=a>one</button><button id=b>two</button><button id=d disabled>disabled</button><script>window.release=[]; a.onpointerdown=()=>a.disabled=true; for (const x of [a,b,d]) x.onmouseup=()=>release.push(x.id);</script>`);
+  await page.mouse.move(10, 10); await page.mouse.down(); await page.mouse.move(70, 10); await page.mouse.up(); eq(await page.evaluate(() => release), ['b']);
+  await page.setContent(`<button id=a>one</button><button id=d disabled>disabled</button><script>window.release=[]; a.onpointerdown=e=>e.preventDefault(); a.onmouseup=()=>release.push('canceled'); d.onmouseup=()=>release.push('disabled');</script>`);
+  await page.click('#a'); eq(await page.evaluate(() => release), []); await page.click('#d', { force: true }); eq(await page.evaluate(() => release), []);
+  await page.setContent(`<button id=open popovertarget=pop>open</button><button id=outside>outside</button><div id=pop popover>popover</div>`);
+  await page.click('#open'); await page.click('#outside', { button: 'right' }); eq(await page.evaluate(() => pop.matches(':popover-open')), true);
+  await page.click('#outside', { button: 'middle' }); eq(await page.evaluate(() => pop.matches(':popover-open')), true);
+  await page.click('#outside'); eq(await page.evaluate(() => pop.matches(':popover-open')), false);
+  await page.setContent('<button id=up onpointerup="pop.showPopover()">up</button><div id=pop popover>p</div>'); await page.click('#up'); eq(await page.evaluate(() => pop.matches(':popover-open')), true);
+});
+
+t('commandfor light-dismiss invokers require an enabled button and a popover command', async ({ page, eq }) => {
+  await page.setContent('<style>button,div{display:block;margin:10px;width:120px;height:30px}#pop{position:absolute;left:300px;top:300px}</style><button id=open popovertarget=pop>open</button><button id=custom commandfor=pop command=--custom>custom</button><div id=unrelated commandfor=pop command=show-popover>unrelated</div><button id=disabled commandfor=pop command=show-popover disabled>disabled</button><button id=command commandfor=pop command=show-popover>command</button><div id=pop popover>p</div>');
+  for (const id of ['custom', 'unrelated', 'disabled']) {
+    await page.click('#open', { force: true });
+    eq(await page.evaluate(() => pop.matches(':popover-open')), true);
+    await page.click('#' + id, { force: true });
+    eq(await page.evaluate(() => pop.matches(':popover-open')), false);
+  }
+  await page.click('#open', { force: true });
+  eq(await page.evaluate(() => pop.matches(':popover-open')), true);
+  await page.click('#command', { force: true });
+  eq(await page.evaluate(() => pop.matches(':popover-open')), true);
+});
 t('click waits until enabled', async ({ page, eq }) => { await page.setContent('<button id=b disabled onclick="window.hit=1">x</button>'); setTimeout(() => page.evaluate(() => { document.getElementById('b').disabled = false; }).catch(() => {}), 80); await page.click('#b'); eq(await page.evaluate(() => window.hit), 1); });
 t('click refuses a covered element', async ({ page, ok }) => { await page.setContent('<button id=b style="position:absolute;left:0;top:0">x</button><div style="position:absolute;left:0;top:0;width:200px;height:200px;background:red"></div>'); const e = await page.click('#b', { timeout: 1500 }).catch(e => e); ok(/intercepts pointer events/.test(e.message), e.message); });
 t('click scrolls', async ({ page, base, eq }) => { await page.goto(base + '/tall'); await page.click('#low'); eq(await page.getAttribute('#low', 'data-hit'), '1'); });
@@ -206,6 +240,67 @@ t('cookies from fetch and XMLHttpRequest reach the context', async ({ context, p
 });
 t('several contexts and pages', async ({ browser, context, page, base, eq }) => { const c = await browser.newContext(); const p = await c.newPage(); await Promise.all([page.goto(base + '/'), p.goto(base + '/second')]); eq([await page.title(), await p.title()], ['Home', 'Second']); const q = await context.newPage(); eq(context.pages().length, 2); await q.close(); eq(context.pages().length, 1); await c.close(); });
 t('localStorage is shared in a context', async ({ page, context, base, eq }) => { await page.goto(base + '/'); await page.evaluate(() => localStorage.setItem('s', '1')); const p = await context.newPage(); await p.goto(base + '/second'); eq(await p.evaluate(() => localStorage.getItem('s')), '1'); });
+t('localStorage changes notify other same-context tabs without echo or cross-context leakage', async ({ browser, page, context, base, eq }) => {
+  await page.goto(base + '/');
+  const peer = await context.newPage();
+  await peer.goto(base + '/second');
+  const isolated = await browser.newContext();
+  const outsider = await isolated.newPage();
+  try {
+    await outsider.goto(base + '/');
+    for (const p of [page, peer, outsider]) {
+      await p.evaluate(() => { window.storageLog = []; addEventListener('storage', e => storageLog.push([e.key, e.oldValue, e.newValue, e.url, e.storageArea === localStorage])); });
+    }
+    const sourceURL = peer.url();
+    await peer.evaluate(() => localStorage.setItem('issue-290', 'one'));
+    await page.waitForFunction(() => storageLog.length === 1);
+    eq(await page.evaluate(() => [storageLog, localStorage.getItem('issue-290')]), [[['issue-290', null, 'one', sourceURL, true]], 'one']);
+    await peer.evaluate(() => { localStorage.removeItem('issue-290'); localStorage.setItem('clear-me', 'yes'); localStorage.clear(); localStorage.setItem('same', 'v'); localStorage.setItem('same', 'v'); });
+    await page.waitForFunction(() => storageLog.length === 5);
+    eq(await page.evaluate(() => storageLog), [
+      ['issue-290', null, 'one', sourceURL, true],
+      ['issue-290', 'one', null, sourceURL, true],
+      ['clear-me', null, 'yes', sourceURL, true],
+      [null, null, null, sourceURL, true],
+      ['same', null, 'v', sourceURL, true],
+    ]);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    eq(await page.evaluate(() => storageLog.length), 5);
+    eq(await peer.evaluate(() => storageLog), []);
+    eq(await outsider.evaluate(() => [localStorage.getItem('issue-290'), storageLog]), [null, []]);
+  } finally { await isolated.close(); }
+});
+t('localStorage changes reach same-origin frames and popups only once', async ({ page, context, base, eq }) => {
+  // Stay on one site while changing the port, so the child and the source
+  // use the same storage partition even with third-party partitioning.
+  const second = await serve();
+  try {
+    const other = second.base;
+    await page.goto(base + '/');
+    await page.setContent(`<iframe src="${other}/frame-a"></iframe>`);
+    const child = page.frame({ url: other + '/frame-a' });
+    const source = await context.newPage();
+    await source.goto(other + '/second');
+    const opener = await context.newPage();
+    await opener.goto(other + '/');
+    const [popup] = await Promise.all([opener.waitForEvent('popup'), opener.evaluate(() => { window.open('/second'); })]);
+    await popup.waitForLoadState();
+    for (const p of [page, child, source, opener, popup]) {
+      await p.evaluate(() => {
+        window.storageLog = [];
+        addEventListener('storage', e => storageLog.push([e.key, e.newValue, e.url, e.storageArea === localStorage]));
+      });
+    }
+    await source.evaluate(() => { localStorage.setItem('shared', 'hello'); sessionStorage.setItem('private', 'hidden'); });
+    for (const p of [child, opener, popup]) {
+      await p.waitForFunction(() => storageLog.length > 0);
+      eq(await p.evaluate(() => [storageLog, localStorage.shared, sessionStorage.getItem('private')]),
+         [[['shared', 'hello', source.url(), true]], 'hello', null]);
+    }
+    eq(await page.evaluate(() => [storageLog, localStorage.getItem('shared')]), [[], null]);
+    eq(await source.evaluate(() => storageLog), []);
+  } finally { second.close(); }
+});
 t('a request through the context', async ({ context, page, base, eq }) => { await page.goto(base + '/set-cookie'); const r = await context.request.get(base + '/api/echo'); eq((await r.json()).headers.cookie.includes('a=1'), true); });
 
 // Events

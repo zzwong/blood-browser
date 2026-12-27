@@ -83,6 +83,19 @@ priv fn enqueue_reaction(mut rt: Runtime, child: Value, f: Value, x: Value, reje
     rt.jobs.push(Job { cause, kind: JOB_THEN, a: child, b: f, c: x, d: Value.bool(rejected), realm })
 }
 
+/// Mark a promise handled without consulting user-visible `then` or global bindings.
+pub fn Runtime.mark_promise_handled(mut rt: Runtime, p: Value) {
+    if rt.class_of(p) != CLASS_PROMISE { return }
+    let state = rt.hidden(p, 0).bits
+    if state == 2 && rt.hidden(p, 4) != TRUE {
+        if rt.hidden(p, 4) == FALSE && !web.muted_script(rt) { web.handled_rejection(mut rt, p) }
+        for i in 0..rt.unhandled.len() {
+            if rt.unhandled[i] == p { let _ = try rt.unhandled.remove(i); break }
+        }
+    }
+    rt.set_hidden(p, 4, TRUE)
+}
+
 /// PerformPromiseThen on a promise, returning a fresh promise.
 pub fn Runtime.then(mut rt: Runtime, p: Value, ok: Value, err: Value) -> Value {
     let child = rt.new_promise()
@@ -99,13 +112,7 @@ pub fn Runtime.then(mut rt: Runtime, p: Value, ok: Value, err: Value) -> Value {
 // allocating two native closures and an unused child promise on every turn.
 priv fn react(mut rt: Runtime, p: Value, ok: Value, err: Value, child: Value) {
     let state = rt.hidden(p, 0).bits
-    if state == 2 && rt.hidden(p, 4) != TRUE {
-        if rt.hidden(p, 4) == FALSE && !web.muted_script(rt) { web.handled_rejection(mut rt, p) }
-        for i in 0..rt.unhandled.len() {
-            if rt.unhandled[i] == p { let _ = try rt.unhandled.remove(i); break }
-        }
-    }
-    rt.set_hidden(p, 4, TRUE)
+    rt.mark_promise_handled(p)
     if state != 0 {
         let x = rt.hidden(p, 1)
         let cause = rt.host.cause

@@ -31,6 +31,7 @@ pub enum Task {
 pub enum Callback {
     Microtask, Timer, Animation, Idle
     Abort, Rejection, Handled, Transfer, Details, ScriptFailure
+    Timed
     WebData, Service
     Platform, DatabaseCommit
     FrameMessage
@@ -212,6 +213,7 @@ priv fn dispatch(mut p: Page, move task: Task) -> bool {
     if p.host.o.trace_turns { mark_task(mut p.host, task) }
     p.host.task = move task
     enter_heap(mut p, ix)
+    if p.runtimes[ix].host.tools.zone is .Some(zone) { p.runtimes[ix].date_zone = zone.clone() }
     let success = execute_with_frames(mut p, ix, fresh)
     leave_heap(mut p, ix)
     p.host.scheduler.turn = prior

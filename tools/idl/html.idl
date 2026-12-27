@@ -2137,7 +2137,7 @@ partial interface mixin GlobalEventHandlers {
 
 partial interface Document {
   ViewTransition startViewTransition(
-    optional ViewTransitionUpdateCallback? callbackOptions = null
+    optional any callbackOptions = null
   );
   readonly attribute ViewTransition? activeViewTransition;
 };

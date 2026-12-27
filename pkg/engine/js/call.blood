@@ -197,6 +197,11 @@ pub fn Runtime.tick(mut rt: Runtime) fails { Throw } {
 /// streams, canvases, compiled code and styles they make through natives.
 /// Pictures and fonts count too: one real page in 35 passes 400 MB. Target: no page over 1 GB.
 pub const PAGE_LIMIT: u64 = 805_306_368
+
+/// The largest trusted local CDP override. Browser and worker defaults stay at PAGE_LIMIT.
+pub const MAX_PAGE_LIMIT: u64 = 1_610_612_736
+
+priv fn page_limit(rt: Runtime) -> u64 { rt.host.o.memory_limit }
 const WEIGH_STEP: u64 = 8_388_608
 
 /// A read may start with more memory live than the page can allocate:
@@ -210,7 +215,7 @@ priv fn read_limit(used: u64, budget: u64, prior: u64) -> u64 {
 }
 pub fn Runtime.begin_read(mut rt: Runtime) {
     rt.read_heap = read_limit(rt.live_bytes + rt.debt,rt.heap_limit,rt.read_heap)
-    rt.read_rss = read_limit(std.perf.rss_bytes() ?? 0,PAGE_LIMIT,rt.read_rss)
+    rt.read_rss = read_limit(std.perf.rss_bytes() ?? 0,page_limit(rt),rt.read_rss)
     rt.asked = true
     rt.unweighed = 0
 }
@@ -222,11 +227,11 @@ pub fn Runtime.end_read(mut rt: Runtime) {
 /// A just-discarded layout tree can still be resident in the allocator.
 /// Trim at most once per pressure episode, never on every failed poll.
 priv fn claim_trim(mut rt: Runtime, rss: u64, pending: u64) -> bool {
-    if rss < PAGE_LIMIT - 4 * WEIGH_STEP {
+    if rss < page_limit(rt) - 4 * WEIGH_STEP {
         rt.trimmed_pressure = false
         return false
     }
-    if rt.trimmed_pressure || pending > PAGE_LIMIT || rss.saturating_add(pending) <= PAGE_LIMIT { return false }
+    if rt.trimmed_pressure || pending > page_limit(rt) || rss.saturating_add(pending) <= page_limit(rt) { return false }
     rt.trimmed_pressure = true
     true
 }
@@ -246,7 +251,7 @@ priv fn resident(mut rt: Runtime, pending: u64) -> u64 {
 /// large trees and strings, large markup to parse. A script may catch this error and go on.
 pub fn Runtime.room(mut rt: Runtime, bytes: u64) fails { Throw } {
     if bytes < WEIGH_STEP / 4 { return }
-    let limit = if rt.asked { rt.read_rss } else { PAGE_LIMIT }
+    let limit = if rt.asked { rt.read_rss } else { page_limit(rt) }
     if resident(mut rt, bytes).saturating_add(bytes) > limit {
         rt.want_gc()
         fail rt.range_error("Page memory limit exceeded")
@@ -260,9 +265,9 @@ priv fn enough(size: u64) -> u64 { size + std.num.max(size / 2, 33_554_432) }
 /// allocation (more often in a large process): is the process growing? A collection retires the native
 /// state of dead wrappers, so ask for one when it has grown by half, and give up when that didn't help.
 priv fn weigh(mut rt: Runtime) fails { Throw } {
-    let limit = if rt.asked { rt.read_rss } else { PAGE_LIMIT }
+    let limit = if rt.asked { rt.read_rss } else { page_limit(rt) }
     let size = resident(mut rt, 0)
-    rt.unweighed = if size > PAGE_LIMIT / 2 { 64 } else { 1024 }
+    rt.unweighed = if size > page_limit(rt) / 2 { 64 } else { 1024 }
     if size <= limit {
         rt.over = false
         // The first look only says where growth begins.
@@ -271,7 +276,7 @@ priv fn weigh(mut rt: Runtime) fails { Throw } {
             // Mostly it's styles, boxes and pictures that grew. A collection under a native has to keep all
             // older wrappers with their state, and to mark them, so it's for when memory is short. Otherwise
             // wait until nothing is in the way of a full one: after this task at the latest.
-            if size > PAGE_LIMIT / 2 { rt.want_gc() }
+            if size > page_limit(rt) / 2 { rt.want_gc() }
             else { rt.full_due = true; rt.fuel = 0 }
         }
         return

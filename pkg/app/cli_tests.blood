@@ -78,3 +78,28 @@ test "CLI and API agree on the explicit grayscale and LCD policies" {
         assert refusal(.Screenshot,"","url=example.test&text_aa=auto").contains("grayscale or lcd")
     }
 }
+
+
+test "CLI passes timezone to the job" {
+    provide { std.sys.Host } {
+        let b = batch(.Evaluate, cli.matches(page_spec(), ["--html","<p>x","--script","1","--timezone","Asia/Tokyo"])?)?
+        assert b.job.timezone == "Asia/Tokyo"
+    }
+}
+
+test "Chrome print-to-pdf flags translate to native PDF defaults" {
+    let .Some(translated) = chrome_pdf_args(["--headless", "--no-sandbox", "--no-pdf-header-footer", "--print-to-pdf=invoice.pdf", "file:///tmp/invoice.html"])? else { assert false; return }
+    assert translated == ["pdf", "-o", "invoice.pdf", "file:///tmp/invoice.html", "--print-background"]
+    let .Some(default_path) = chrome_pdf_args(["--print-to-pdf", "--disable-gpu", "file:///tmp/invoice.html"])? else { assert false; return }
+    assert default_path == ["pdf", "-o", "output.pdf", "file:///tmp/invoice.html", "--header-footer", "--print-background"]
+    assert chrome_pdf_args(["--headless", "file:///tmp/invoice.html"])?.is_none()
+    assert (try chrome_pdf_args(["--print-to-pdf="])).is_err()
+    assert chrome_pdf_args(["pdf", "--html", "--print-to-pdf"])?.is_none()
+    assert chrome_pdf_args(["--headless", "--", "--print-to-pdf"])?.is_none()
+    assert chrome_pdf_args(["--user-data-dir", "--print-to-pdf", "file:///tmp/invoice.html"])? == .Some(default_path.clone())
+    assert chrome_pdf_args(["--remote-debugging-address", "--", "--print-to-pdf"])?.is_none()
+    assert chrome_pdf_args(["--remote-debugging-port=0", "--print-to-pdf", "file:///tmp/invoice.html"])? == .Some(default_path.clone())
+    assert chrome_pdf_args(["--remote-debugging-port", "0", "--print-to-pdf", "--window-size", "800,600", "file:///tmp/invoice.html"])? == .Some(default_path)
+    assert chrome_pdf_args(["--user-agent", "--print-to-pdf", "about:blank"])?.is_none()
+    assert (try chrome_pdf_args(["--headless", "--print-to-pdf=", "--remote-debugging-port=0", "about:blank"])).is_err()
+}

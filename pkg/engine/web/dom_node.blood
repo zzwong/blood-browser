@@ -358,9 +358,22 @@ priv fn local_tree_node(mut rt: js.Runtime, value: js.Value) -> base.NodeId fail
     web.bind.to_node(mut rt, value, CLS_NODE, CLS_NODE_END)?
 }
 
+/// Run handlers on the old event path. A caller that will insert a node
+/// must also recheck the destination if a handler could have run.
+priv fn blur_before_removal(mut rt: js.Runtime, node: base.NodeId) -> bool fails { js.Throw } {
+    let parent = rt.host.doc.at(node).parent
+    if parent.is_none() { return false }
+    let focused = input_focused(rt.host)
+    if focused.is_none() || !host_including_ancestor(rt.host.doc, node, focused) { return false }
+    input_focus(mut rt, base.NO_NODE)
+    if rt.host.doc.at(node).parent != parent { fail dom_error(mut rt, "NotFoundError", "The node was moved during blur.") }
+    true
+}
+
 pub fn Node_remove_child(mut rt: js.Runtime, this: base.NodeId, value: js.Value) -> base.NodeId fails { js.Throw } {
     let child = local_tree_node(mut rt, value)?
     if child.is_none() || rt.host.doc.nodes[child.ix].parent != this { fail dom_error(mut rt, "NotFoundError", "The node to be removed is not a child of this node.") }
+    let _ = blur_before_removal(mut rt, child)?
     remove_node(mut rt, child)
     child
 }
@@ -427,7 +440,16 @@ pub fn ParentNode_prepend(mut rt: js.Runtime, this: base.NodeId, list: Vec<NodeO
 pub fn ParentNode_replace_children(mut rt: js.Runtime, this: base.NodeId, list: Vec<NodeOrText>) fails { js.Throw } {
     let n = nodes_to_node(mut rt, list, doc_of(rt.host.doc, this))?
     check_place(mut rt, this, n, base.NO_NODE, false, true)?
-    replace_all(mut rt, this, n)
+    let blurred = blur_replaced_children(mut rt, this)
+    // An incoming node's blur handler must see the old children already gone.
+    let gone = remove_children(mut rt, this)
+    prepare_insertion(mut rt, this, n, base.NO_NODE, blurred) catch {
+        js.Throw { v } => {
+            if !gone.is_empty() { record_children(mut rt, this, [], gone, base.NO_NODE, base.NO_NODE) }
+            fail js.Throw { v }
+        }
+    }
+    finish_replace_all(mut rt, this, n, gone)
 }
 
 pub fn ParentNode_move_before(mut rt: js.Runtime, this: base.NodeId, value: js.Value, before: js.Value) fails { js.Throw } {
@@ -443,7 +465,12 @@ pub fn ParentNode_move_before(mut rt: js.Runtime, this: base.NodeId, value: js.V
     move_node(mut rt, this, node, child)
 }
 
-pub fn ChildNode_remove(mut rt: js.Runtime, this: base.NodeId) { remove_node(mut rt, this) }
+pub fn ChildNode_remove(mut rt: js.Runtime, this: base.NodeId) fails { js.Throw } {
+    let parent = rt.host.doc.at(this).parent
+    if parent.is_none() { return }
+    let _ = blur_before_removal(mut rt, this)?
+    remove_node(mut rt, this)
+}
 
 pub fn ChildNode_before(mut rt: js.Runtime, this: base.NodeId, list: Vec<NodeOrText>) fails { js.Throw } {
     let parent = rt.host.doc.nodes[this.ix].parent

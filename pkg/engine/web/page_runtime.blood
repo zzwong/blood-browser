@@ -17,6 +17,7 @@ priv fn install_window_core(mut rt: js.Runtime) {
 }
 
 priv fn initialize_realm(mut rt: js.Runtime) {
+    if rt.host.tools.zone is .Some(zone) { rt.date_zone = zone.clone() }
     let creating = now()
     if rt.host.bindings.proto.is_empty() { install_window_core(mut rt) }
     // Controlled pages have a larger limit.
@@ -260,6 +261,7 @@ priv fn run_callback(mut rt: js.Runtime, kind: Callback, handle: u32, stamp_ms: 
         .Rejection => notify_rejections(mut rt)
         .Handled => notify_handled(mut rt, handle)
         .Details => notify_details(mut rt, handle)
+        .Timed => timed_due(mut rt, handle)
         .ScriptFailure => script_failure(mut rt, handle)
 
         .Service => service_run(mut rt,handle)?

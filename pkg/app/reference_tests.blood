@@ -16,4 +16,5 @@ test "reference reports actual CLI and HTTP outcomes" {
     assert CDP_HELP.contains("--enable-back-forward-cache") && CDP_HELP.contains("--disable-back-forward-cache")
     assert CDP_HELP.contains("--user-data-dir") && CDP_HELP.contains("persistent cookies")
     assert CDP_HELP.contains("--webdriver") && CDP_HELP.contains("BLOOD_BROWSER_TOKEN")
+    assert CDP_HELP.contains("--no-proxy-server")
 }

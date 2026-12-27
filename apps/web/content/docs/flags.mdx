@@ -60,6 +60,7 @@ description: Options from the built-in help for each mode.
 | `--cookie-jar <COOKIE-JAR>` | Read and update a JSON cookie jar (one URL) |
 | `--clock-ms <CLOCK-MS>` | The date pages see, in Unix milliseconds, for repeatable runs |
 | `--seed <SEED>` | Text that fixes Math.random, for repeatable runs |
+| `--timezone <TIMEZONE>` | Time zone for Date and Intl: UTC or numeric offsets always work; named IANA zones need host zoneinfo |
 | `--json` | JSON envelope with data, content or base64 |
 | `--timings` | Include stage timings in JSON |
 | `-h, --help` | Print help |
@@ -102,6 +103,7 @@ description: Options from the built-in help for each mode.
 | `--host=IP, --remote-debugging-address=IP` | Default 127.0.0.1 |
 | `--token=TEXT` | Prefer BLOOD_BROWSER_TOKEN. Required off loopback. |
 | `--max-clients=N` | Shared WebSocket limit (256); also caps WebDriver sessions |
+| `--page-memory-mb=N` | CDP page memory budget in MiB (768 to 1536, default 768) |
 | `--process-per-page` | Start a fresh process for every independent page; disable reuse |
 | `--allow-private-networks` | Allow private destinations with a token |
 | `--allow-local-files` | Allow file access with a token |
@@ -122,6 +124,7 @@ description: Options from the built-in help for each mode.
 | `--user-agent=TEXT` | User-Agent |
 | `--lang=TEXT` | Language |
 | `--proxy-server=URL` | Proxy for page requests |
+| `--no-proxy-server` | Disable proxying, overriding --proxy-server |
 | `--proxy-bypass-list=HOSTS` | Hosts that skip the proxy |
 | `--ignore-certificate-errors` | Skip certificate verification |
 
@@ -141,5 +144,9 @@ description: Options from the built-in help for each mode.
 | `--url-base=PATH` | Prefix WebDriver routes, not DevTools routes |
 | `--process-per-page` | Start a fresh process for every independent page; disable reuse |
 | `--cdp` | Also accept DevTools connections on this port |
+
+## DNS on Unix
+
+There is no CLI flag for DNS servers, retry count, or resolver timeout. Direct Unix lookups read `/etc/resolv.conf` and `/etc/hosts` once per worker. For each name, Blood Browser sends A and AAAA questions together over UDP. It waits up to 1.5 seconds per attempt and makes up to two attempts per resolver, using at most three resolvers. With one resolver, a timeout after three seconds includes a retry. If both queries return NXDOMAIN, the lookup ends without a retry. Use your system resolver configuration to choose DNS servers. `--host-resolver-rules` only maps or excludes names for browser-controlled testing and routing.
 
 See [MCP commands and options](/docs/mcp-tools#commands) for the two MCP transports.

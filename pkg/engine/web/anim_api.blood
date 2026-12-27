@@ -416,7 +416,15 @@ pub fn Animation_set_start_time(mut rt: js.Runtime, this: Handle, v: Option<f64>
     let a = aid(rt, this)
     styled(mut rt, a)
     rt.host.cssom.anims[a].ruled = true
-    anim_set_start(mut rt.host, a, v.map({ move t => if rt.host.cssom.anims[a].scroll.is_some() { t } else { scheduler_clock(rt.host, t) } }))
+    // When the value came from this document timeline, preserve its scheduler
+    // coordinate instead of converting through two independently rounded
+    // epoch offsets.  Other (including intentionally past/future) values use
+    // the ordinary affine conversion unchanged.
+    let start = v.map({ move t => if rt.host.cssom.anims[a].scroll.is_some() { t } else {
+        let now = document_clock(rt.host, rt.host.cssom.clock)
+        if t == now { rt.host.cssom.clock } else { scheduler_clock(rt.host, t) }
+    } })
+    anim_set_start(mut rt.host, a, start)
     flush_notes(mut rt)
 }
 pub fn Animation_current_time(mut rt: js.Runtime, this: Handle) -> js.Value {

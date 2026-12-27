@@ -1,7 +1,7 @@
 namespace web
 
 priv fn covers(expression: str, ancestor: str, own: str) -> bool {
-    source_covers(expression, origin_parts(ancestor) ?? OriginParts {}, origin_parts(own) ?? OriginParts {})
+    net.csp_source_covers(expression, net.csp_origin(ancestor) ?? net.CspOrigin {}, net.csp_origin(own) ?? net.CspOrigin {})
 }
 
 test "frame-ancestors: sources cover origins as CSP says" {
@@ -20,8 +20,8 @@ test "frame-ancestors: sources cover origins as CSP says" {
 test "frame-ancestors: the directive is found, the first counts, and an empty one allows nobody" {
     assert std.text.join(ancestor_sources("default-src 'self' ; Frame-Ancestors  'self' a.test;frame-ancestors *") ?? ["none"], "|") == "'self'|a.test"
     assert ancestor_sources("default-src *; frame-src 'none'").is_none()
-    assert !policy_allows(ancestor_sources("frame-ancestors") ?? ["*"], ["https://a.test"], OriginParts {})
-    let own = origin_parts("https://a.test") ?? OriginParts {}
+    assert !policy_allows(ancestor_sources("frame-ancestors") ?? ["*"], ["https://a.test"], net.CspOrigin {})
+    let own = net.csp_origin("https://a.test") ?? net.CspOrigin {}
     assert policy_allows(["'self'", "b.test"], ["https://b.test", "https://a.test"], own) && !policy_allows(["'self'"], ["https://a.test", "https://b.test"], own)
     assert !policy_allows(["*"], ["null"], own)
 }

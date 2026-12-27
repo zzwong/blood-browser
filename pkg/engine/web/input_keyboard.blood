@@ -103,12 +103,16 @@ priv fn key_notify(mut rt: js.Runtime, node: base.NodeId, name: str, k: KeyStrok
 }
 
 priv fn input_key(mut rt: js.Runtime, n: base.NodeId, text: str) -> bool {
+    rt.host.events.input.pointer_focus = false
+    let was_keyboard = rt.host.events.input.keyboard_focus
+    rt.host.events.input.keyboard_focus = true
+    defer { rt.host.events.input.keyboard_focus = was_keyboard }
     if text.is_empty() { return false }
-    if n.is_some() {
-        if !can_focus(rt.host.doc, n) { return false }
-        input_focus(mut rt, n)
-    }
+    if n.is_some() && (!can_focus(rt.host.doc, n) || !modal_focusable(rt.host, active_modal(rt.host.doc), n)) { return false }
     let k = key_info(text)
+    // Focusing a targeted key's recipient may itself open a dialog.
+    if k.key != "Escape" { dialog_gesture(mut rt.host) }
+    if n.is_some() { input_focus(mut rt, n) }
     let target = key_node(rt.host)
     if key_notify(mut rt, target, "keydown", k) {
         let current = key_node(rt.host)
@@ -125,22 +129,73 @@ priv fn input_key(mut rt: js.Runtime, n: base.NodeId, text: str) -> bool {
     true
 }
 
+/// The newest modal dialog makes every other document subtree inert for focus.
+priv fn active_modal(d: dom.Document) -> base.NodeId {
+    let modal = base.NO_NODE
+    let rank: u64 = 0
+    for n in d.top_layer.keys_view() {
+        let at = base.NodeId { ix: n }
+        if d.nodes[n].flags & dom.F_MODAL == 0 || !connected(d, at) { continue }
+        let here = d.top_layer.lookup(n) ?? 0
+        if modal.is_none() || here >= rank { modal = at; rank = here }
+    }
+    modal
+}
+
+/// Whether a candidate is in the modal dialog currently owning keyboard focus.
+priv fn modal_focusable(h: Host, modal: base.NodeId, n: base.NodeId) -> bool {
+    let at = n
+    while at.is_some() {
+        if has_html(h.doc, at, "inert") { return false }
+        if at == modal { return true }
+        at = shown_parent(h, at)
+    }
+    modal.is_none()
+}
+
 /// What Tab stops at in this document, in order. Shadow trees are where their hosts are.
-priv fn tab_stops(mut h: Host) -> Vec<base.NodeId> {
+priv fn tab_stops(mut h: Host, from: base.NodeId, reverse: bool) -> Vec<base.NodeId> {
     h.ensure_layout()
+    let modal = active_modal(h.doc)
     let list: Vec<(i32, base.NodeId)> = []
     let todo: Vec<base.NodeId> = [h.doc.root]
+    let start: Option<u64> = .None
     while !todo.is_empty() {
         let at = todo.pop() catch { NotFound {} => break }
+        if at == from { start = .Some(list.len()) }
         if h.doc.at(at).kind is .Element && can_focus(h.doc, at) && input_bounds(mut h, at).is_some() {
             let rank = HTMLOrSVGOrMathMLElement_tab_index(h.doc, at)
-            if rank >= 0 && !quiet_radio(h.doc, at) { list.push((if rank == 0 { 2147483647 } else { rank }, at)) }
+            if rank >= 0 && modal_focusable(h, modal, at) && !quiet_radio(mut h, modal, at) { list.push((if rank == 0 { 2147483647 } else { rank }, at)) }
         }
-        // Last first, as the last one in is the next one out.
-        let c = h.doc.at(at).last
-        while c.is_some() { todo.push(c); c = h.doc.at(c).prev }
+        // An explicitly negative host excludes its whole focus scope from
+        // outside traversal. A script may already have focused a child.
+        if h.doc.at(at).shadow.is_some() && web.bind.integer(ha(h.doc,at,"tabindex")) is .Some(index)
+            && index < 0 && (at == from || from.is_none() || !host_including_ancestor(h.doc,at,from)) { continue }
+        // Reach only the nodes layout projects at a slot. In particular a
+        // manual assignment can exist in the DOM while layout still renders
+        // the fallback children. Use the same projection check as layout.
+        if is_slot(h.doc,at) {
+            let assigned = slot_nodes(h, at)
+            if !assigned.is_empty() && css.assigned_slot(h.doc,assigned[0]) == at {
+                let i = assigned.len()
+                while i > 0 { i -= 1; todo.push(assigned[i]) }
+                continue
+            }
+        }
         let shadow = h.doc.at(at).shadow
-        if shadow.is_some() { todo.push(shadow) }
+        let c = h.doc.at(if shadow.is_some() { shadow } else { at }).last
+        while c.is_some() { todo.push(c); c = h.doc.at(c).prev }
+    }
+    // The position was recorded during the shadow-aware walk, before
+    // positive tabindex sorting. An omitted stop has a directional neighbor
+    // in tree order, or reaches the normal document boundary.
+    if start is .Some(i) && (i == list.len() || list[i].1 != from) {
+        if reverse {
+            if i == 0 { return [] }
+            return [list[i-1].1]
+        }
+        if i == list.len() { return [] }
+        return [list[i].1]
     }
     list.sort_by { a, b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } }
     let out: Vec<base.NodeId> = []
@@ -149,17 +204,21 @@ priv fn tab_stops(mut h: Host) -> Vec<base.NodeId> {
 }
 
 /// A radio button whose group has another one checked: Tab goes to that one only.
-priv fn quiet_radio(d: dom.Document, n: base.NodeId) -> bool {
-    if !d.is_element(n, base.atom.INPUT) || input_type(d, n) != "radio" || HTMLInputElement_checked(d, n) { return false }
-    for other in radio_group(d, n) { if other != n && HTMLInputElement_checked(d, other) { return true } }
+priv fn quiet_radio(mut h: Host, modal: base.NodeId, n: base.NodeId) -> bool {
+    if !h.doc.is_element(n, base.atom.INPUT) || input_type(h.doc, n) != "radio" || HTMLInputElement_checked(h.doc, n) { return false }
+    for other in radio_group(h.doc, n) {
+        if other != n && HTMLInputElement_checked(h.doc, other) && modal_focusable(h, modal, other) &&
+            HTMLOrSVGOrMathMLElement_tab_index(h.doc, other) >= 0 && can_focus(h.doc, other) && input_bounds(mut h, other).is_some() { return true }
+    }
     false
 }
 
 /// Tab from `from`, or into this document when that is nothing. Going past an end leaves a frame, and
 /// from the page itself goes to the browser, which leaves nothing focused.
 priv fn input_tab(mut rt: js.Runtime, from: base.NodeId, reverse: bool) {
-    let list = tab_stops(mut rt.host)
+    let list = tab_stops(mut rt.host, from, reverse)
     if reverse { list.reverse() }
+    let modal = active_modal(rt.host.doc)
     let next: u64 = 0
     for i in 0..list.len() { if list[i] == from { next = i + 1; break } }
     if next < list.len() {
@@ -172,8 +231,13 @@ priv fn input_tab(mut rt: js.Runtime, from: base.NodeId, reverse: bool) {
         }
         return
     }
-    if rt.host.view.parent != NO_SLOT { rt.host.events.input.leap = .Out; return }
-    input_focus(mut rt, base.NO_NODE)
+    // A modal confines sequential focus to this document, even in a frame.
+    // Its boundary has the normal body turn before traversal re-enters it.
+    if modal.is_none() && rt.host.view.parent != NO_SLOT {
+        rt.host.events.input.leap = .Out
+    } else {
+        input_focus(mut rt, base.NO_NODE)
+    }
 }
 
 priv fn key_default(mut rt: js.Runtime, n: base.NodeId, k: KeyStroke) {
@@ -182,16 +246,7 @@ priv fn key_default(mut rt: js.Runtime, n: base.NodeId, k: KeyStroke) {
     if k.key == "Escape" {
         if drop_drag(mut rt) { return }
         if watcher_escape(mut rt) || pop_escape(mut rt) || escape_fullscreen(mut rt) { return }
-        let at = rt.host.doc.nodes.len()
-        while at > 0 {
-            at -= 1
-            let dlg = base.NodeId { ix: at.to_u32() }
-            if rt.host.doc.is_element(dlg, base.atom.DIALOG) && rt.host.doc.has_attr(dlg, base.atom.OPEN) && connected(rt.host.doc, dlg) {
-                let r = node_target(rt.host.doc, dlg)
-                if fire_event(mut rt, r, "cancel", false, true, false) { input_close_dialog(mut rt, dlg) }
-                break
-            }
-        }
+        dialog_escape(mut rt)
         return
     }
     let tag = base.own(html_tag(rt.host.doc, n))

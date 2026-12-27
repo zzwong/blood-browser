@@ -40,23 +40,17 @@ priv fn focus_dirty(h: Host) -> bool {
     h.html_api.focused.contains(h.at) && h.doc.version != h.view.autofocus.checked
 }
 
-/// Reinserting the subtree before the next frame must not restore focus.
-/// Removal clears focus without firing blur or focusout.
-priv fn clear_detached_focus(mut h: Host) {
-    let .Some(n) = h.html_api.focused.lookup(h.at) else { return }
-    if n.ix < h.doc.nodes.len() && connected(h.doc, n) { return }
-    let _ = h.html_api.focused.remove(h.at)
-    if n.ix < h.doc.nodes.len() { html_flag(mut h.doc, n, dom.F_FOCUS | dom.F_NO_RING, false) }
-}
-
 /// Changing visibility, tabindex, inert or the first legend can remove the
 /// focused area's eligibility. Run after the rendering step's callbacks.
 priv fn focus_fixup(mut rt: js.Runtime) {
+    let at = rt.host.at
     if !focus_dirty(rt.host) { return }
     rt.host.view.autofocus.checked = rt.host.doc.version
-    clear_detached_focus(mut rt.host)
-    let .Some(n) = rt.host.html_api.focused.lookup(rt.host.at) else { return }
-    if !input_focusable(mut rt.host, n) { input_focus(mut rt, base.NO_NODE) }
+    let n = rt.host.html_api.focused.get(at) ?? base.NO_NODE
+    if n.ix >= rt.host.doc.nodes.len() || !connected(rt.host.doc, n) {
+        let _ = rt.host.html_api.focused.remove(at)
+        if n.ix < rt.host.doc.nodes.len() { html_flag(mut rt.host.doc, n, dom.F_FOCUS | dom.F_NO_RING, false) }
+    } else if !input_focusable(mut rt.host, n) { input_focus(mut rt, base.NO_NODE) }
 }
 
 pub fn Document_has_focus(rt: js.Runtime, this: base.NodeId) -> bool {
@@ -125,13 +119,21 @@ priv fn focus_target(mut h: Host, n: base.NodeId) -> base.NodeId {
 priv fn focus_request(mut rt: js.Runtime, n: base.NodeId, options: FocusOptions) {
     let target = focus_target(mut rt.host, n)
     if target.is_none() || target == input_focused(rt.host) { return }
+    if !modal_focusable(rt.host, active_modal(rt.host.doc), target) { return }
     // Scripted focus hand-offs (e.g. opening and closing a modal)
     // normally retain the previous element's input modality. Editors
     // that need a keyboard still show a focus indicator.
     let old = input_focused(rt.host)
-    let ring = old.is_none() || rt.host.doc.at(old).flags & dom.F_NO_RING == 0 ||
-        html_tag(rt.host.doc,target) is "input" | "textarea" ||
-        ElementContentEditable_is_content_editable(rt.host.doc,target)
+    let ring = if rt.host.events.input.keyboard_focus {
+        true
+    } else if old.is_some() {
+        rt.host.doc.at(old).flags & dom.F_NO_RING == 0 ||
+            focus_text_control(rt.host.doc,target) || ElementContentEditable_is_content_editable(rt.host.doc,target)
+    } else if rt.host.events.input.down || rt.host.events.input.pointer_focus {
+        focus_text_control(rt.host.doc,target) || ElementContentEditable_is_content_editable(rt.host.doc,target)
+    } else {
+        true
+    }
     input_focus_options(mut rt, target, options.focus_visible ?? ring, !options.prevent_scroll)
 }
 

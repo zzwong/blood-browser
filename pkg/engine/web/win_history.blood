@@ -198,7 +198,10 @@ pub fn History_state(mut rt: js.Runtime) -> js.Value { current_state(mut rt) }
 pub fn History_scroll_restoration(rt: js.Runtime) -> ScrollRestoration {
     if rt.host.view.manual_scroll { .Manual } else { .Auto }
 }
-pub fn History_set_scroll_restoration(mut rt: js.Runtime, mode: ScrollRestoration) { rt.host.view.manual_scroll = mode is .Manual }
+pub fn History_set_scroll_restoration(mut rt: js.Runtime, mode: ScrollRestoration) {
+    rt.host.view.manual_scroll = mode is .Manual
+    if mode is .Manual { rt.host.view.scroll_pending = .None }
+}
 
 /// Ignore a burst once the document has requested 200 changes in ten
 /// seconds. Validate the arguments first: throttling must not suppress a

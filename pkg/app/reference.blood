@@ -25,6 +25,7 @@ Browser control server, separate from the rendering API.
   --host=IP, --remote-debugging-address=IP  Default 127.0.0.1
   --token=TEXT  Prefer BLOOD_BROWSER_TOKEN. Required off loopback.
   --max-clients=N  Shared WebSocket limit (256); also caps WebDriver sessions
+  --page-memory-mb=N  CDP page memory budget in MiB (768 to 1536, default 768)
   --process-per-page  Start a fresh process for every independent page; disable reuse
   --allow-private-networks  Allow private destinations with a token
   --allow-local-files  Allow file access with a token
@@ -45,6 +46,7 @@ Browser control server, separate from the rendering API.
   --user-agent=TEXT  User-Agent
   --lang=TEXT  Language
   --proxy-server=URL  Proxy for page requests
+  --no-proxy-server  Disable proxying, overriding --proxy-server
   --proxy-bypass-list=HOSTS  Hosts that skip the proxy
   --ignore-certificate-errors  Skip certificate verification
 """
@@ -64,6 +66,7 @@ priv fn reference_json() -> str {
     }
     let environment: Vec<Pair> = [
         Pair { name: "BLOOD_BROWSER_TOKEN", value: "Bearer token for HTTP, DevTools and WebDriver. A token file (HTTP only) or explicit token takes precedence." },
+        Pair { name: "TZ", value: "Default time zone for command-line and HTTP page jobs when no timezone field or --timezone is supplied. Named zones need host zoneinfo; UTC and numeric offsets work without it." },
         Pair { name: "BLOOD_TRACE_CLI", value: "Set to 1 with --timings for CLI start and finish timestamps in nanoseconds on stderr (one page)." },
         Pair { name: "BLOOD_LOAD_TRACE", value: "Set to 1 with --timings to list the order of page tasks and network turns, for diagnosis." },
         Pair { name: "BLOOD_DATA_CAP", value: "Milliseconds the default wait gives an answer that can hardly change a finished page. Defaults to 150." },

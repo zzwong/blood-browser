@@ -30,6 +30,11 @@ test "interpolation: lengths, colours, transforms, shadows and filters" {
     assert between("transform", "none", "translateX(10px) rotate(90deg)", 0.5) == "translateX(5px) rotate(45deg)"
     assert between("transform", "translate(10px)", "translateY(20px)", 0.5) == "translate(5px, 10px)"
     assert between("transform", "scale(2)", "translate(10px, 0px)", 0.5).starts_with("matrix(1.5, 0, 0, 1.5, 5, 0)")
+    assert between("transform", "scale3d(80%, 60%, 1)", "none", 0.5) == between("transform", "scale3d(0.8, 0.6, 1)", "none", 0.5)
+    assert between("transform", "scale3d(80%, 60%, 50%)", "none", 0.5) == "scale3d(0.9, 0.8, 0.75)"
+    assert between("transform", "scaleZ(50%)", "scaleZ(1)", 0.5) == "scaleZ(0.75)"
+    assert between("transform", "scaleX(0%)", "scaleX(1)", 0.5) == "scaleX(0.5)"
+    assert between("transform", "scale3d(1, 1, 50%)", "scale3d(2, 1, calc(min(75%, 100%)))", 0.5).starts_with("scale3d(1.5, 1, ")
     assert between("box-shadow", "none", "10px 10px 4px red", 0.5) == "rgba(255, 0, 0, 0.5) 5px 5px 2px"
     assert between("filter", "none", "blur(4px) opacity(0)", 0.5) == "blur(2px) opacity(0.5)"
     assert between("visibility", "hidden", "visible", 0.1) == "visible"
@@ -72,4 +77,13 @@ test "transition filtering respects inherited currentColor and widths hidden by 
     let three = e.style_all(mut d)
     let diff = changed_props(two,two.of_node[a.ix],three,three.of_node[a.ix])
     assert diff.contains(prop.BACKGROUND_COLOR) && diff.contains(prop.BORDER_TOP_COLOR)
+}
+
+priv fn read(s: str) -> Val { parse_value(prop_find("transform"), s) ?? Val.Kw(0) }
+test "a scale in percent is the same value as one in numbers, so nothing starts between them" {
+    assert same_value(read("scaleZ(50%)"), read("scaleZ(0.5)")) && same_value(read("scale3d(50%, 1, 200%)"), read("scale3d(0.5, 100%, 2)"))
+    assert !same_value(read("scaleX(100%)"), read("scaleX(1.000004)")) && !same_value(read("scaleX(50%)"), read("scaleY(50%)"))
+    assert same_value(read("scaleZ(50%) scale(50%)"), read("scaleZ(0.5) scale(0.5)"))
+    assert !same_value(read("rotate(10000000deg) scaleX(50%)"), read("rotate(10000040deg) scaleX(0.5)"))
+    assert !same_value(read("scaleX(50%)"), read("none")) && !same_value(read("translateX(50%)"), read("translateX(0.5px)"))
 }
