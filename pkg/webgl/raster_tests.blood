@@ -105,6 +105,12 @@ test "stencil planes and deadline" {
     g.deadline_ns = 1
     let _ = call(mut g,"drawArrays",[4,0,3])
     assert g.error == 1285
+    assert !g.draw_cut_off
+    // Fuel exhaustion remains OUT_OF_MEMORY but must not be attributed to time.
+    g.deadline_ns = 0
+    g.fuel = 0
+    let _ = call(mut g,"drawArrays",[4,0,3])
+    assert g.error == 1285 && !g.draw_cut_off
 }
 
 test "framebuffer follows mutable texture storage and restores the default target" {
@@ -217,8 +223,8 @@ test "parallel tile rows preserve quad coordinates, blending, coverage and draw 
         let done = provide { std.tasks.PoolTasks } {
             strips(mut tiled,s,p,seed,tri,Textures {},mut b)
         }
-        assert ok == (budget == 10000000)
-        assert done == ok && a == b
+        assert (ok is .Done) == (budget == 10000000)
+        assert (done is .Done) == (ok is .Done) && a == b
         assert serial.samples > 0 && tiled.samples == serial.samples
         assert tiled.color == serial.color
     }

@@ -467,7 +467,7 @@ priv fn svg_node(mut p: Painter, mut db: fonts.FontDb, g: Svg, n: base.NodeId, o
             child = d.at(child).next
         }
     } else if tag == "text" {
-        svg_text(mut p,mut db,g,n,a)
+        svg_text(mut p,mut db,g,n,a,depth,mut budget)
     } else if tag == "foreignObject" {
         foreign_object(mut p,mut db,g,n,a.size)
     } else if tag == "image" && !a.hidden {

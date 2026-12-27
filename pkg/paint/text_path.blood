@@ -102,7 +102,7 @@ priv fn guide_of(g: Svg, n: base.NodeId, a: Pen) -> Guide {
     Guide { route: move route, start: pos }
 }
 
-priv fn paint_on_curve(mut p: Painter, mut db: fonts.FontDb, g: Svg, part: TextPart, r: TextRun, line: Guide) {
+priv fn paint_on_curve(mut p: Painter, mut db: fonts.FontDb, g: Svg, part: TextPart, r: TextRun, line: Guide, depth: u32, mut budget: u32) {
     let a = part.pen
     let run: view fonts.Run = r.run
     if line.route.is_empty() || !(run.size > 0.0 && run.size < 20000.0) { return }
@@ -125,5 +125,5 @@ priv fn paint_on_curve(mut p: Painter, mut db: fonts.FontDb, g: Svg, part: TextP
     }
     if ink.pts.is_empty() { return }
     let bounds = path_bounds(ink)
-    svg_text_ink(mut p,g,part.node,a,ink,bounds)
+    svg_text_ink(mut p,mut db,g,part.node,a,ink,bounds,depth,mut budget)
 }

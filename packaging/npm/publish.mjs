@@ -1,5 +1,5 @@
 // Publish the exact tarballs tested in the unprivileged job. No build or lifecycle scripts here.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -27,27 +27,63 @@ export async function metadata(name, from = registry) {
 // npm reads a bare "npm/<file>.tgz" as the GitHub repository npm/<file>.tgz. An absolute path is always a local tarball.
 // Tests pass a local registry and --dry-run; publishing uses the defaults.
 export function publish(file, { to = registry, extra = [] } = {}) {
-  execFileSync('npm', ['publish', path.resolve(file), '--registry', to, '--access', 'public', '--tag', 'latest',
-    '--ignore-scripts', '--provenance', ...extra], { stdio: 'inherit' });
+  const result = spawnSync('npm', ['publish', path.resolve(file), '--registry', to, '--access', 'public', '--tag', 'latest',
+    '--ignore-scripts', '--provenance', ...extra], { encoding: 'utf8' });
+  if (result.stdout) process.stdout.write(result.stdout);
+  if (result.stderr) process.stderr.write(result.stderr);
+  if (result.error || result.status) {
+    const error = result.error || new Error('npm publish failed with exit status ' + result.status);
+    error.message += ': ' + (result.stdout || '') + (result.stderr || '');
+    throw error;
+  }
 }
 
-export async function publishAll(version, read = metadata, upload = publish) {
+export async function publishAll(version, read = metadata, upload = publish, { now = Date.now, wait = sleep } = {}) {
   if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Invalid release version');
+  const visibilityTimeout = 15 * 60 * 1000;
+  const retryDelay = 5000;
+  const transient = error => /registry returned (429|5\d\d)|timeout|timed? out|fetch failed|network/i.test(String(error));
+
+  const verify = async (name, expected) => {
+    const doc = await read(name);
+    const existing = doc.versions[version];
+    if (!existing) return false;
+    if (existing.dist.integrity !== expected) throw new Error(name + '@' + version + ' has different contents');
+    return true;
+  };
+
   for (const name of packages) {
     const file = 'npm/' + name.slice(1).replaceAll('/', '-') + '-' + version + '.tgz';
     const expected = 'sha512-' + createHash('sha512').update(readFileSync(file)).digest('base64');
-    const matches = doc => {
-      const existing = doc.versions[version];
-      if (!existing) return false;
-      if (existing.dist.integrity !== expected) throw new Error(name + '@' + version + ' has different contents');
-      return true;
-    };
-    if (!matches(await read(name))) {
-      upload(file);
-      // The launcher has exact optional dependencies. Don't expose it before all four resolve.
-      for (let attempt = 0; !matches(await read(name)); attempt++) {
-        if (attempt >= 24) throw new Error(name + '@' + version + ' not visible after publishing');
-        await sleep(5000);
+    let visible = false;
+    try {
+      visible = await verify(name, expected);
+    } catch (error) {
+      if (!transient(error)) throw error;
+      console.log('Registry read failed for ' + name + '; checking whether publish is already processing');
+    }
+    if (!visible) {
+      try {
+        upload(file);
+      } catch (error) {
+        // npm rejects a second upload while an accepted upload is still processing. Treat that as resumable:
+        // the integrity check below remains the authority, so a conflicting existing version still fails.
+        if (!/previously published|cannot publish over/i.test(String(error))) throw error;
+        console.log('Publish already accepted for ' + name + '; waiting for registry visibility');
+      }
+      const deadline = now() + visibilityTimeout;
+      let attempt = 0;
+      for (;;) {
+        try {
+          if (await verify(name, expected)) break;
+        } catch (error) {
+          if (!transient(error)) throw error;
+          console.log('Registry read failed for ' + name + '; retrying');
+        }
+        if (now() >= deadline) throw new Error(name + '@' + version + ' not visible after 15 minutes');
+        attempt++;
+        if (attempt % 12 === 0) console.log('Still waiting for ' + name + '@' + version + ' to become visible');
+        await wait(retryDelay);
       }
     }
     console.log('Verified ' + name + '@' + version);

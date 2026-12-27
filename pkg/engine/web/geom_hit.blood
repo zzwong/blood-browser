@@ -17,9 +17,18 @@ priv struct HitWalk {
 priv const NO_BOX: u32 = layout.NONE
 
 priv fn box_style(h: Host, b: u32) -> u32 { h.view.tree.boxes[b].style }
+priv fn hit_inert(h: Host, b: u32) -> bool {
+    let n = h.view.tree.boxes[b].node
+    while n.is_some() {
+        if has_html(h.doc, n, "inert") { return true }
+        if h.doc.at(n).flags & dom.F_MODAL != 0 { return false }
+        n = shown_parent(h, n)
+    }
+    false
+}
 priv fn hit_visible(h: Host, b: u32) -> bool {
     let s = box_style(h, b)
-    if s >= h.view.styles.pool.len() { return false }
+    if s >= h.view.styles.pool.len() || hit_inert(h, b) { return false }
     let t: view css.TextStyle = h.view.styles.texts[h.view.styles.pool[s].text]
     t.visibility is .Visible && t.pointer_events
 }
@@ -459,6 +468,12 @@ pub fn text_rects(mut h: Host, n: base.NodeId, from: u32, to: u32) -> Vec<base.R
 
 // -- Range ----------------------------------------------------------------------------------------------------
 
+/// The first node in document order that begins behind a boundary.
+priv fn node_after(d: dom.Document, b: Bound) -> base.NodeId {
+    let child = if d.at(b.node).kind is .Element | .Document | .Fragment { d.child_at(b.node, b.at) } else { base.NO_NODE }
+    if child.is_some() { child } else { d.next_skipping(b.node, base.NO_NODE) }
+}
+
 priv fn range_rects(mut rt: js.Runtime, this: Handle) -> Vec<base.Rect> {
     let r = range_at(rt, this)
     rt.host.layout_for("hit")
@@ -469,27 +484,23 @@ priv fn range_rects(mut rt: js.Runtime, this: Handle) -> Vec<base.Rect> {
         if d.at(r.start.node).kind is .Text { out = text_rects(mut rt.host, r.start.node, r.start.at, r.start.at) }
         return out
     }
-    let top = r.start.node
-    while !d.is_inclusive_ancestor(top, r.end.node) { top = d.at(top).parent }
     let nodes: Vec<(base.NodeId, u32, u32)> = []
     let whole = base.NO_NODE
-    let n = top
-    while n.is_some() {
+    // From the first node in the range to the first behind it, so that no node's number among its siblings is asked for.
+    let n = if d.at(r.start.node).kind is .Text { r.start.node } else { node_after(d, r.start) }
+    let stop = node_after(d, r.end)
+    while n.is_some() && n != stop {
         let k = d.at(n).kind
         if k is .Text {
             let from = if n == r.start.node { r.start.at } else { 0 }
             let to = if n == r.end.node { r.end.at } else { units(d.at(n).text) }
-            let after_start = n == r.start.node || compare_bounds(d, Bound { node: n, at: 0 }, r.start) >= 0
-            let before_end = n == r.end.node || compare_bounds(d, Bound { node: n, at: 0 }, r.end) < 0
-            if after_start && before_end && from < to { nodes.push((n, from, to)) }
+            if from < to { nodes.push((n, from, to)) }
         } else if k is .Element && d.at(n).parent.is_some() {
             // Selected as a whole. What is inside a selected element counts only by its text.
-            let up = d.at(n).parent
-            let ix = d.index_of(n)
             if whole.is_some() && d.is_inclusive_ancestor(whole, n) {}
-            else if compare_bounds(d, Bound { node: up, at: ix }, r.start) >= 0 && compare_bounds(d, Bound { node: up, at: ix + 1 }, r.end) <= 0 { nodes.push((n, 0, 0)); whole = n }
+            else if !d.is_inclusive_ancestor(n, r.end.node) { nodes.push((n, 0, 0)); whole = n }
         }
-        n = d.next_in(n, top)
+        n = d.next_in(n, base.NO_NODE)
     }
     for x in nodes {
         let list = if rt.host.doc.at(x.0).kind is .Text { text_rects(mut rt.host, x.0, x.1, x.2) } else { client_rects(mut rt.host, x.0) }

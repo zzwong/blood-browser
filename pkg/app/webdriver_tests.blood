@@ -87,6 +87,12 @@ test "Manual SOCKS configuration and incompatible upstreams" {
     assert proxy_name(io,false) == "http://a.test" && proxy_name(io,true) == "http://b.test"
     set_proxies(mut io,"https=c.test:3128;socks=d.test:1080")?
     assert proxy_name(io,false) == "socks5://d.test" && proxy_name(io,true) == "http://c.test"
+    set_proxies(mut io,"http=a.test:80;https=direct://")?
+    assert proxy_name(io,false) == "http://a.test" && proxy_name(io,true) == ""
+    set_proxies(mut io,"http=direct://;socks=s.test:1080")?
+    assert proxy_name(io,false) == "" && proxy_name(io,true) == "socks5://s.test"
+    set_proxies(mut io,"direct://")?
+    assert proxy_name(io,false) == "" && proxy_name(io,true) == "" && !io.split_proxy
 }
 
 priv fn proxy_name(c: net.Config, secure: bool) -> str {

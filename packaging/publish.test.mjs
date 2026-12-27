@@ -158,3 +158,42 @@ test('the npm entry point rejects forks, PRs and other refs before reading tarba
     assert.match(result.stderr, /requires the main branch GitHub Actions OIDC job/);
   }
 });
+
+test('waits up to fifteen minutes with injected time, tolerates transient reads, and resumes processing uploads', async t => {
+  sandbox(t);
+  mkdirSync('npm');
+  const names = ['-win32-x64', '-linux-x64', '-linux-arm64', '-darwin-arm64', ''];
+  for (const suffix of names) {
+    const file = 'npm/context-dot-dev-blood-browser' + suffix + '-0.1.2.tgz';
+    writeFileSync(file, file);
+  }
+  const uploaded = [];
+  const reads = new Map();
+  let clock = 0;
+  const read = async name => {
+    const count = (reads.get(name) || 0) + 1;
+    reads.set(name, count);
+    if (name.endsWith('win32-x64') && count <= 2) throw new Error('registry returned 503');
+    const file = 'npm/' + name.slice(1).replaceAll('/', '-') + '-0.1.2.tgz';
+    const integrity = 'sha512-' + createHash('sha512').update(file).digest('base64');
+    // Windows is deliberately slower than the old 120-second bound.
+    const required = name.endsWith('win32-x64') ? 27 : 1;
+    return { versions: uploaded.includes(file) && count >= required ? { '0.1.2': { dist: { integrity } } } : {} };
+  };
+  const wait = async ms => { clock += ms; };
+  await publishAll('0.1.2', read, file => uploaded.push(file), { now: () => clock, wait });
+  assert.equal(uploaded.length, 5);
+
+  // An npm duplicate error from an upload accepted by an earlier run must be followed by visibility checks, not fail.
+  const resumed = new Set();
+  const resumeRead = async name => {
+    const file = 'npm/' + name.slice(1).replaceAll('/', '-') + '-0.1.2.tgz';
+    const integrity = 'sha512-' + createHash('sha512').update(file).digest('base64');
+    return { versions: resumed.has(name) ? { '0.1.2': { dist: { integrity } } } : {} };
+  };
+  await publishAll('0.1.2', resumeRead, file => {
+    const name = '@' + file.slice('npm/'.length).replace(/-0\.1\.2\.tgz$/, '').replace('context-dot-dev-', 'context-dot-dev/');
+    resumed.add(name);
+    throw new Error('cannot publish over previously published version');
+  }, { now: () => clock, wait });
+});

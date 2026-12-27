@@ -62,3 +62,14 @@ test "focus listeners can reset the revealed link's scroller before focusin" {
     """)?
     assert actual == "true"
 }
+
+test "a link inside an editing host only takes click focus when the link is not editable" {
+    let p = input_page("<div contenteditable id=host><a href='#one' id=x><span>Link</span></a></div>")?
+    defer p.close()
+    let _ = p.evaluate("document.onclick=e=>e.preventDefault()")?
+    p.click_at(30.0, 20.0)?
+    assert p.evaluate("document.activeElement===host")? == "true"
+    let _ = p.evaluate("x.setAttribute('contenteditable','false')")?
+    p.click_at(30.0, 20.0)?
+    assert p.evaluate("document.activeElement===x")? == "true"
+}

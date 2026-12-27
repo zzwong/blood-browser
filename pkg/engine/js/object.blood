@@ -435,8 +435,9 @@ priv fn add_elem_slow(mut rt: Runtime, o: u32, i: u32, v: Value, flags: u32) {
     let dense = flags == PLAIN && rt.heap[o] & (HF_FROZEN_ELEMS | HF_SEALED_ELEMS) == 0 && rt.shapes[rt.shape_of(o)].flags & SF_INDEXES == 0
     // Grow the list when at least about an eighth of it would be used, or it's small anyway.
     // An object with a number for a key, `{[id]: x}`, is no array: a list up to that number would be 7 kB for one entry, and pages
-    // make many thousands of them in one go.
-    let near = if rt.kind_of(o) == CLASS_ARRAY { cap + 1024 } else { cap * 2 + 32 }
+    // make many thousands of them in one go. Doubling is only for small lists: the keys of `enum Flags { A = 1, B = 2, C = 4 ... }` are
+    // always within twice the last one, and would end at a list of 512 MB for 28 entries.
+    let near = if rt.kind_of(o) == CLASS_ARRAY { cap + 1024 } else { std.num.min(cap * 2 + 32, 1024) }
     if dense && i < 0x0800_0000 && (i <= near || (i / 8 < cap && filled(rt, list) > i / 8)) {
         let to = rt.grow_list(list, std.num.max(i + 1, if i < 4 { 4 } else { cap + cap / 2 + 1 }))
         set_elems(mut rt, o, to)

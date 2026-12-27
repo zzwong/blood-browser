@@ -114,6 +114,11 @@ priv fn can_focus(d: dom.Document, n: base.NodeId) -> bool {
 priv fn focus_mouse(mut rt: js.Runtime, n: base.NodeId) {
     let at = n
     while at.is_some() && !can_focus(rt.host.doc, at) { at = rt.host.doc.at(at).parent }
+    // Clicking an editable link places the caret in the editing host.
+    if at.is_some() && rt.host.doc.is_element(at, base.atom.A) {
+        let host = editing_host(rt.host.doc, at)
+        if host.is_some() && can_focus(rt.host.doc, host) { at = host }
+    }
     let ring = at.is_some() && (html_tag(rt.host.doc, at) is "input" | "textarea" || ElementContentEditable_is_content_editable(rt.host.doc, at))
     input_focus_options(mut rt, at, ring)
 }

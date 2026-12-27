@@ -216,6 +216,8 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
                 let x = rt.get(v,key)?
                 args.names.push(rt.to_text(x)?)
             }
+        } else if name.starts_with("uniformMatrix") && i == 1 {
+            args.transpose = rt.truthy(v)
         } else if (list || name == "getActiveUniforms") && i == data && v.is_object() {
             gl_values(mut rt,v,mut args.values)?
         } else if name == "getBufferSubData" && i == 2 {

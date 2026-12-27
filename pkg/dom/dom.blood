@@ -142,6 +142,8 @@ pub struct Document {
     pub version: u64 = 0
     /// Goes up only when a node gets another place: child lists and lists by tag depend on nothing else.
     pub shape: u64 = 0
+    /// Goes up only when an element gets another place, which text put into a page does not change.
+    pub elements: u64 = 0
     /// Goes up when the text inside a `<style>` changes: its sheet has to be read again.
     pub style_edits: u64 = 0
     /// Cheap single-write hint for synchronous geometry reads, even with
@@ -265,6 +267,7 @@ priv fn unlink(mut d: Document, n: base.NodeId) {
     d.nodes[n.ix].next = base.NO_NODE
     d.version += 1
     d.shape += 1
+    if d.nodes[n.ix].kind is .Element { d.elements += 1 }
     if d.log_mutations { d.changes.push(.Children { target: parent, added: [], removed: [n], prev, next }); changed_at(mut d, parent, PLACE_CHILDREN) }
 }
 
@@ -294,6 +297,7 @@ pub fn Document.insert(mut d: Document, parent: base.NodeId, n: base.NodeId, bef
     d.nodes[parent.ix].kids += 1
     d.version += 1
     d.shape += 1
+    if d.nodes[n.ix].kind is .Element { d.elements += 1 }
     if d.log_mutations { d.changes.push(.Children { target: parent, added: [n], removed: [], prev, next: before }); changed_at(mut d, parent, PLACE_CHILDREN) }
 }
 

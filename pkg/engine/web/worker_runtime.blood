@@ -1,5 +1,10 @@
 namespace web
 
+/// Workers share the page process. 128 MiB admits substantial application
+/// workers while keeping each realm bounded; the existing worker-count and
+/// process page-memory limits still constrain aggregate use.
+priv const WORKER_HEAP_LIMIT: u64 = 134_217_728
+
 /// A hidden document gives each worker the page loop's existing realm swap,
 /// timer queue and lifetime. Only the worker interfaces go on its global.
 priv struct WorkerInfo {
@@ -48,15 +53,19 @@ priv fn mail_size(mail: WorkerMail) -> u64 {
 }
 
 priv fn post_worker(mut h: Host, doc: u32, move mail: WorkerMail) {
-    if h.platform.mail.len() >= 4096 || doc >= h.documents() { return }
+    if h.platform.mail.len() >= 4096 || doc >= h.documents() || frame_view(h,doc).gone { return }
     let size = mail_size(mail)
     if h.platform.mail_bytes + size > 67108864 { h.note("Worker queue full"); return }
-    h.platform.mail_bytes += size
     let old = h.at
     h.enter(doc)
+    let index = h.platform.realm.worker_ix
+    if index < h.platform.workers.len() && h.platform.workers[index].stopped {
+        h.enter(old)
+        return
+    }
+    h.platform.mail_bytes += size
     h.platform.mail_id = h.platform.mail_id.wrapping_add(1)
     let id = h.platform.mail_id | 0x80000000
-    let index = h.platform.realm.worker_ix
     let hold = index < h.platform.workers.len() && !h.platform.workers[index].started && !(mail.kind is .Start)
     h.platform.mail.insert(id, move mail)
     if hold { h.platform.workers[index].inbox.push(id) }
@@ -266,7 +275,7 @@ priv fn install_worker(mut rt: js.Runtime) {
     let key = rt.key("responseXML")
     let _ = try rt.delete(xhr,key)
     install_loop(mut rt, js.NULL)
-    rt.set_heap_limit(67108864)
+    rt.set_heap_limit(WORKER_HEAP_LIMIT)
     if rt.host.tools.zone is .Some(z) { rt.date_zone = z.clone() }
     tools_world(mut rt)
 }

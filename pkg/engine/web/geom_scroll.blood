@@ -120,7 +120,7 @@ priv fn put_back(mut h: Host) {
             h.cssom.scrolls.remove((doc, m.0))
             continue
         }
-        let _ = input_line(mut h, n, .None)
+        measure_control_scroll(mut h, n)
         let p = within_range(h, .Box(n), m.1)
         h.cssom.scrolls.insert((doc, m.0), p)
         let b = h.view.tree.of_node[n.ix]
@@ -137,7 +137,7 @@ priv fn scroller_of(mut h: Host, n: base.NodeId) -> Option<Scroller> {
     let quirks = h.doc.quirks is .Yes
     if n == root_element(h.doc) { return if quirks { .None } else { .Some(.Viewport) } }
     if quirks && h.doc.is_element(n, base.atom.BODY) && !scrolls(h, n) { return .Some(.Viewport) }
-    let _ = input_line(mut h, n, .None)
+    measure_control_scroll(mut h, n)
     if scrolls(h, n) { .Some(.Box(n)) } else { .None }
 }
 

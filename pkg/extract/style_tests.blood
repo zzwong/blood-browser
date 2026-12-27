@@ -173,3 +173,9 @@ test "a table with lines but no titles that sets a list in columns, or pictures 
     let t = styled(mut kept, "td { border:1px solid }")
     assert markdown(kept, .Some(t), Options {}).contains("| Colour | red |")
 }
+
+test "computed hidden MathJax containers do not write formulas" {
+    let d = page("<p>A<mjx-container class='MathJax' data-tex='x'> </mjx-container>B</p>")
+    let s = styled(mut d, "mjx-container { visibility:hidden }")
+    assert markdown(d, .Some(s), Options {}) == "AB\n"
+}

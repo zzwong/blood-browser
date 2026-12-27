@@ -88,13 +88,13 @@ priv fn serve(cmds: std.sync.Channel<net.Cmd>, events: std.sync.Sink<net.Event>,
                     let .Some(s) = (try std.sys.Fs.stat(path)).ok() else { continue }
                     files.push(net.FontFile { path: path.clone(), size: s.len, mtime: s.modified.ns })
                 }
-                emit(events, .Fonts { id, files: move files })
+                emit(events, .Fonts { id, files: move files, index: std.sys.Fs.read("$dir/fonts.idx") ?? [] })
             }
             .ReadFile { id, path } => {
                 let data: Vec<u8> = if a.fonts.contains(path) { std.sys.Fs.read(path) ?? [] } else { [] }
                 emit(events, .Done { id, bytes: move data })
             }
-            .LoadCache { id, name } => emit(events, .Done { id, bytes: if name == "fonts.idx" { std.sys.Fs.read("$dir/fonts.idx") ?? [] } else { [] } })
+            .LoadCache { id, .. } => emit(events, .Done { id, bytes: [] })
             .SaveCache { name, bytes } => { if name == "fonts.idx" { let _ = try std.sys.Fs.write_atomic("$dir/fonts.idx", bytes) } }
             _ => {}
         }

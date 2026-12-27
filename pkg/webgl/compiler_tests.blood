@@ -137,6 +137,53 @@ test "uniform locations address elements, not the next declaration" {
     assert m.r[5].lane(0) == 1.0
 }
 
+test "matrix uniform transpose covers arrays, rectangular matrices, false, and WebGL1" {
+    let v = Shader { vertex:true,source:"void main(){gl_Position=vec4(0.);}" }
+    let f = Shader { source:"#version 300 es\nprecision highp float;uniform mat2 a[2];uniform mat2x3 b[2];uniform mat3x2 c;out vec4 o;void main(){o=vec4(a[1][0][1]+b[1][0][1]+c[0][1]);}" }
+    compile_shader(mut v)
+    compile_shader(mut f)
+    let g = Context.new(Attributes { two:true },1,1)
+    g.shaders.push(move v)
+    g.shaders.push(move f)
+    g.programs.push(Program { vs:1,fs:2 })
+    link(mut g.programs[1],g.shaders)
+    g.program = 1
+    let names = ["a","b","c"]
+    let sizes = [4u32,6,6]
+    for i in 0u32..names.len().to_u32() {
+        let .New(_,id) = execute(mut g,"getUniformLocation",Args { id:[1,0,0],text:names[i].clone() }) else { assert false; return }
+        let values: Vec<f64> = []
+        let count = if i < 2 { 2 } else { 1 }
+        for n in 0u32..sizes[i]*count { values.push((n+1).to_f64()) }
+        let e = uniform(mut g.programs[1],id,values,FLOAT,sizes[i],true)
+        assert e == 0
+        let e: view Entry = g.programs[1].uniforms[i]
+        let rows = e.n/cols(e.kind)
+        let seed: view Stage = g.programs[1].fragment
+        for n in 0u32..e.n*count {
+            let local = n%e.n
+            assert seed.seed[e.fs+n] == ((n-local+local/rows+(local%rows)*cols(e.kind)+1).to_f32())
+        }
+    }
+    let .New(_,id) = execute(mut g,"getUniformLocation",Args { id:[1,0,0],text:"c" }) else { assert false; return }
+    let e = uniform(mut g.programs[1],id,[1.0,2.0,3.0,4.0,5.0,6.0],FLOAT,6,false)
+    assert e == 0
+    let seed: view Stage = g.programs[1].fragment
+    for n in 0u32..6 { assert seed.seed[g.programs[1].uniforms[2].fs+n] == (n+1).to_f32() }
+
+    let one = Context.new(Attributes {},1,1)
+    one.shaders.push(Shader { vertex:true,source:"void main(){gl_Position=vec4(0.);}" })
+    one.shaders.push(Shader { source:"uniform mat2 m;void main(){gl_FragColor=vec4(m[0],0.,1.);}" })
+    compile_shader(mut one.shaders[1])
+    compile_shader(mut one.shaders[2])
+    one.programs.push(Program { vs:1,fs:2 })
+    link(mut one.programs[1],one.shaders)
+    one.program = 1
+    let .New(_,old) = execute(mut one,"getUniformLocation",Args { id:[1,0,0],text:"m" }) else { assert false; return }
+    let _ = execute(mut one,"uniformMatrix2fv",Args { id:[old,0,0],parent:1,values:[1.0,2.0,3.0,4.0],transpose:true })
+    assert one.error == 1281
+}
+
 test "array and matrix writes use the active invocation's index" {
     let v = compile("""
         #version 300 es

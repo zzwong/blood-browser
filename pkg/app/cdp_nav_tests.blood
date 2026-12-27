@@ -18,3 +18,34 @@ test "redirect only replays the upload on a preserving hop" {
     }
     assert !redirect_status(304)
 }
+
+test "same-document fragment navigation does not consume a form POST" {
+    let c = Cdp {
+        id: "target", config: CdpPageConfig {}, objects: Map.new(), functions: Map.new()
+        net: NetLog { reqs: Map.new() }, streams: Map.new(), cover: Coverage { used: Set.new() }
+        trace: Trace { events: std.bytes.Bytes.new(), before: Map.new() }, tx: std.bytes.Bytes.new(), rng: 0
+    }
+    c.frames.push(FrameRec { doc: 0, id: "target", loader: "first", url: "http://127.0.0.1:8080/p" })
+    let p = web.Page.open(net.Handle.offline()?, web.PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let _ = p.set_content("<p id=result>result", "http://127.0.0.1:8080/p")
+    let post = net.Request { url: "http://127.0.0.1:8080/p#result", method: "POST", body: std.bytes.of_str("a=1") }
+    c.form = .Some(post)
+    let answer = navigate(mut c, mut p, 0, "http://127.0.0.1:8080/p#result", "http://127.0.0.1:8080/p", 0, 0)?
+    assert c.frames[0].url == "http://127.0.0.1:8080/p"
+    let .Some(active) = c.nav else { assert false }
+    assert active.url == "http://127.0.0.1:8080/p#result"
+    c.form = .None
+    p.host.tools.scripts_off = true
+    let fragment = navigate(mut c, mut p, 0, "http://127.0.0.1:8080/p#other", "", 0, 0)?
+    assert fragment.is_some() && c.frames[0].url == "http://127.0.0.1:8080/p#other"
+
+    c.frames[0].url = "http://127.0.0.1:8080/p"
+    p.host.doc.url = "http://127.0.0.1:8080/p"
+    p.host.tools.scripts_off = false
+    let _ = p.evaluate("addEventListener('beforeunload', e => { e.preventDefault(); e.returnValue='stay' }); true")?
+    c.touched = true
+    c.form = .Some(net.Request { url: "http://127.0.0.1:8080/p#result", method: "POST", body: std.bytes.of_str("a=1") })
+    let blocked = navigate(mut c, mut p, 0, "http://127.0.0.1:8080/p#result", "", 0, 0)?
+    assert blocked == .Some("{\"frameId\":\"target\",\"errorText\":\"net::ERR_ABORTED\"}") && c.nav.is_none()
+}

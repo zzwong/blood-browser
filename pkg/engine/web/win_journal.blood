@@ -35,7 +35,161 @@ pub struct Showing {
     scroll: base.Point = base.Point { x: 0.0, y: 0.0 }
     /// Of the document, as last told by `name_page`.
     title: str = ""
+    /// User-entered state for non-sensitive controls, saved before a document leaves.
+    form: Vec<FormState> = []
 }
+
+priv struct FormState {
+    tag: str
+    kind: str
+    ident: str
+    ordinal: u32
+    value: str = ""
+    checked: bool = false
+}
+
+priv fn history_input_value(h: Host, n: base.NodeId) -> str {
+    let t = input_type(h.doc, n)
+    if (t == "radio" || t == "checkbox") && !has_html(h.doc, n, "value") { return "on" }
+    if h.html_api.fields.get_view(html_key(h, n)) is .Some(i) {
+        let f = h.html_api.data[i.to_owned()]
+        if f.dirty { return input_clean(h.doc, n, t, f.value) }
+    }
+    input_clean(h.doc, n, t, base.own(ha(h.doc, n, "value")))
+}
+
+priv fn history_textarea_value(h: Host, n: base.NodeId) -> str {
+    if h.html_api.fields.get_view(html_key(h, n)) is .Some(i) {
+        let f = h.html_api.data[i.to_owned()]
+        if f.dirty { return f.value.clone() }
+    }
+    html_lf(child_text(h.doc, n))
+}
+
+priv fn history_set_value(mut h: Host, n: base.NodeId, value: str) {
+    let v = if html_tag(h.doc, n) == "textarea" { html_lf(value) } else { input_clean(h.doc, n, input_type(h.doc, n), value) }
+    field_set(mut h, n, move v, false)
+}
+
+/// Keep only a small, safe subset of form state in a same-origin history entry.
+priv const MAX_FORM_STATE: u32 = 256
+priv const MAX_FORM_VALUE: u64 = 65_536
+priv const MAX_FORM_BYTES: u64 = 1_048_576
+priv const MAX_FORM_IDENT: u64 = 4096
+
+priv fn form_autocomplete_tokens(d: dom.Document, n: base.NodeId) -> Vec<str> {
+    let v = lower(ha(d, n, "autocomplete")).replace("\t", " ").replace("\n", " ").replace("\r", " ").replace("\x0c", " ")
+    let tokens = v.split(" ")
+    tokens.retain({ x => x != "" })
+    tokens
+}
+
+priv fn form_autocomplete_off(d: dom.Document, n: base.NodeId) -> bool {
+    let tokens = form_autocomplete_tokens(d, n)
+    if tokens.len() == 1 && tokens[0] == "off" { return true }
+    let form = form_owner(d, n)
+    if form.is_none() { return false }
+    let v = lower(ha(d, form, "autocomplete")).replace("\t", " ").replace("\n", " ").replace("\r", " ").replace("\x0c", " ").trim_view()
+    v == "off"
+}
+
+/// Password, files, hidden controls, and autocomplete-off controls never enter session history.
+priv fn form_sensitive_autocomplete(d: dom.Document, n: base.NodeId) -> bool {
+    let tokens = form_autocomplete_tokens(d, n)
+    for token in tokens { if token is "current-password" | "new-password" | "one-time-code" || token.starts_with("cc-") { return true } }
+    false
+}
+
+priv fn form_restorable(d: dom.Document, n: base.NodeId) -> bool {
+    if form_autocomplete_off(d, n) || form_sensitive_autocomplete(d, n) { return false }
+    let tag = html_tag(d, n)
+    if tag == "textarea" { return true }
+    if tag != "input" { return false }
+    let t = input_type(d, n)
+    !(t is "password" | "file" | "hidden" | "submit" | "image" | "reset" | "button")
+}
+
+/// Position is deliberate: duplicate ids/names must not receive another control's value.
+priv fn form_identity(d: dom.Document, n: base.NodeId, ordinal: u32) -> str {
+    let id = ha(d, n, "id")
+    if !id.is_empty() { return "#$id" }
+    let name = ha(d, n, "name")
+    if !name.is_empty() { return "@$name" }
+    "[$ordinal]"
+}
+
+priv fn save_form_state(mut h: Host) {
+    if h.view.opaque_origin || !(h.doc.url.starts_with("https://") || h.doc.url.starts_with("http://")) { return }
+    let context = context_of(h, h.at)
+    let j = take_journal(mut h, h.at)
+    if j.entry(context, j.at) is .Some(e) && e.url == h.doc.url && e.doc == h.at {
+        let now = e.to_owned()
+        now.form.clear()
+        let root = h.doc.root
+        let ordinal: u32 = 0
+        let bytes: u64 = 0
+        let at = h.doc.next_in(root, root)
+        while at.is_some() {
+            let control = html_tag(h.doc, at) is "input" | "textarea"
+            if control && form_restorable(h.doc, at) {
+                let tag = html_tag(h.doc, at)
+                let value = if tag == "textarea" { history_textarea_value(h, at) } else { history_input_value(h, at) }
+                let ident = form_identity(h.doc, at, ordinal)
+                if ident.len() <= MAX_FORM_IDENT && value.len() <= MAX_FORM_VALUE && bytes.saturating_add(ident.len()).saturating_add(value.len()) <= MAX_FORM_BYTES {
+                    let state_bytes = ident.len().saturating_add(value.len())
+                    now.form.push(FormState { tag: base.own(tag), kind: if tag == "input" { input_type(h.doc, at) } else { "" },
+                        ident, ordinal, value, checked: tag == "input" && HTMLInputElement_checked(h.doc, at) })
+                    bytes += state_bytes
+                    if now.form.len() >= MAX_FORM_STATE { break }
+                }
+            }
+            if control { ordinal += 1 }
+            at = h.doc.next_in(at, root)
+        }
+        j.set_entry(move now)
+    }
+    put_journal(mut h, h.at, move j)
+}
+
+/// Saved controls and document controls are both in document order, so this is O(n), not O(n²).
+priv fn restore_form_state(mut h: Host, form: [FormState]) {
+    if h.view.opaque_origin || !(h.doc.url.starts_with("https://") || h.doc.url.starts_with("http://")) { return }
+    let root = h.doc.root
+    let ordinal: u32 = 0
+    let saved: u64 = 0
+    let at = h.doc.next_in(root, root)
+    while at.is_some() && saved < form.len() {
+        let control = html_tag(h.doc, at) is "input" | "textarea"
+        if control && form_restorable(h.doc, at) {
+            let tag = html_tag(h.doc, at)
+            let ident = form_identity(h.doc, at, ordinal)
+            while saved < form.len() && form[saved].ordinal < ordinal { saved += 1 }
+            if saved < form.len() {
+                let state = form[saved]
+                if state.tag == tag && state.ident == ident && state.ordinal == ordinal &&
+                    (tag != "input" || state.kind == input_type(h.doc, at)) {
+                if tag == "textarea" { history_set_value(mut h, at, state.value.clone()) }
+                else if state.kind is "checkbox" | "radio" { HTMLInputElement_set_checked(mut h.doc, at, state.checked) }
+                else { history_set_value(mut h, at, state.value.clone()) }
+                    saved += 1
+                }
+            }
+        }
+        if control { ordinal += 1 }
+        at = h.doc.next_in(at, root)
+    }
+}
+
+
+/// Called only after the replacement document has been parsed. The state is
+/// consumed once, so redirects and later documents cannot inherit it.
+pub fn restore_history_form_state(mut h: Host) {
+    let form = std.mem.take(mut h.view.form_restore)
+    let source = std.mem.take(mut h.view.form_restore_url)
+    if form.is_empty() || source != h.doc.url || !same_origin_url(source, h.doc.url) { return }
+    restore_form_state(mut h, form)
+}
+
 /// How a document came to be shown, for `navigation.activation`.
 priv struct Came { how: Arrival, from: Option<Showing> = .None }
 
@@ -116,10 +270,12 @@ priv fn journal_arrive(mut h: Host, doc: u32, how: Arrival, from: str, blank: bo
     let j = take_journal(mut h, doc)
     let old: Option<Showing> = if j.entry(context, j.at) is .Some(e) { .Some(e.to_owned()) } else { .None }
     if how is .Traverse | .Reload && old is .Some(e) && e.url == url {
+        let form = e.form.clone()
         let now = e.clone()
         now.doc = doc
         now.cached = ""
         if e.has_state { let state = e.state.clone(); h.view_at(doc) { v => v.restore = .Some(state.clone()) } }
+        if how is .Traverse { h.view_at(doc) { v => { v.form_restore = form.clone(); v.form_restore_url = e.url.clone() } } }
         let manual = e.manual
         h.view_at(doc) { v => v.manual_scroll = manual }
         j.set_entry(move now)
@@ -145,7 +301,8 @@ priv fn journal_address(mut h: Host, doc: u32, url: str) {
         if !same_origin_url(now.url, url) {
             now.has_state = false
             now.state = WireGraph {}
-            h.view_at(doc) { v => v.restore = .None }
+            h.view_at(doc) { v => { v.restore = .None; v.form_restore.clear(); v.form_restore_url = "" } }
+            now.form.clear()
         }
         now.url = base.own(url)
         j.set_entry(move now)
@@ -178,6 +335,7 @@ priv fn journal_reset(mut h: Host, from: u32, to: u32) {
 priv fn forget_document(mut e: Showing, from: u32, to: u32) {
     e.context = if e.context == from { to } else { NO_SLOT }
     e.doc = NO_SLOT
+    if e.context == NO_SLOT { e.form.clear() }
 }
 
 /// `history.length` for every document of the window.
@@ -297,12 +455,13 @@ priv fn ask_pages(mut p: Page, j: Journal, changed: [u32], window: u32, to: u64)
     }
     true
 }
-/// Remember how far the current document is scrolled at the entry it shows.
+/// Remember page state at the entry it shows before a navigation replaces it.
 priv fn journal_scroll(mut h: Host) {
+    save_form_state(mut h)
     let context = context_of(h, h.at)
     let p = h.view.scroll
     let j = take_journal(mut h, h.at)
-    if j.entry(context, j.at) is .Some(e) && e.scroll != p { let now = e.to_owned(); now.scroll = p; j.set_entry(move now) }
+    if j.entry(context, j.at) is .Some(e) && e.url == h.doc.url && e.doc == h.at && e.scroll != p { let now = e.to_owned(); now.scroll = p; j.set_entry(move now) }
     put_journal(mut h, h.at, move j)
 }
 

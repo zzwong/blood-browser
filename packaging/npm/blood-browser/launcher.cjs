@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Starts the native Blood Browser program of this system, from the optional package npm installed for it.
-// It prints nothing of its own unless it can't start the program: `blood-browser mcp` speaks on stdout.
+// It prints nothing of its own unless it can't start the program or, on Windows, an illegal instruction stops it:
+// `blood-browser mcp` speaks on stdout.
 // Run from a shell with Node 22.15+ or 23.11+, it replaces itself with the program, so stdin, stdout, signals
 // and the exit status are the program's own. Under npx and other package managers, and on older Node, it waits
 // for the program with stdin and stdout passed straight through, forwards signals and exits the same way.
@@ -174,6 +175,11 @@ child.on('exit', (code, signal) => {
     // End the same way, so that a shell or supervisor sees the signal.
     process.kill(process.pid, signal);
     process.exit(128 + (os.constants.signals[signal] || 0));
+  }
+  // STATUS_ILLEGAL_INSTRUCTION. Node can't ask Windows about AVX2, so preflight() doesn't. A crash can end this way too.
+  if (process.platform === 'win32' && code === 0xC000001D) {
+    process.stderr.write(NAME + ': the program stopped on an illegal instruction. Either this processor has no AVX2 ' +
+      '(the program needs x86-64-v3: Intel Haswell, AMD Excavator or newer), or the program crashed.\n');
   }
   process.exit(code ?? 1);
 });

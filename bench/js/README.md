@@ -219,7 +219,7 @@ rows remained faster than both Node modes, not all faster than main.
 Do not infer absolute changes by comparing across dates: throughput on
 this shared VM varied considerably.
 
-The real bindings made the 10k-row workload in 192.69 ms (206.76 main,
+The real bindings ran the 10k-row workload in 192.69 ms (206.76 main,
 241.10 Chrome), including 7.52 ms GC. Individual phases tell a different
 story: creation and swapping still took 1.35x and 7.64x Chrome time.
 The 200k wrapper reads fell from 26.19 to 10.11 ms but Chrome took

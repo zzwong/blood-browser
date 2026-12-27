@@ -90,7 +90,7 @@ and suites with RSA-2048, RSA-4096, P-256, P-384 and Ed25519 leaves, exercises s
 offering either or both versions, SNI selection, ALPN, resumption, split reads,
 missing intermediates and bad certificates. It also checks refusal of obsolete
 versions and CBC-only servers. RSA key transport with AES-GCM is offered last (a large ad
-exchange speaks nothing else): the secret we send is only as safe as the server's key stays, and
+exchange speaks nothing else): the secret we send is only as safe as the server's key stays secret, and
 its encryption is not constant-time. An additional netprobe smoke run
 in a temporary workspace with the test root in `net.Config.ca_files` returned HTTP 200
 on both versions for a loopback IP SAN and Certificate errors for a mismatched SAN.

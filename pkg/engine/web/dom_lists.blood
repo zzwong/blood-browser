@@ -1,5 +1,6 @@
 /// `NodeList`, `HTMLCollection` and `DOMTokenList`. Live lists keep what they found with the document
-/// version it is true for: `Document.shape` when only places matter, else `Document.version`.
+/// version it is true for: `Document.elements` when only places of elements matter, `Document.shape` for places of all nodes,
+/// else `Document.version`.
 namespace web
 
 @derive(Copy, Eq)
@@ -46,7 +47,12 @@ pub fn static_list(mut rt: js.Runtime, move items: Vec<base.NodeId>) -> Handle {
 
 priv fn refind(d: dom.Document, mut f: Found) {
     if f.kind is .Fixed { return }
-    let now = if f.kind is .Children | .ElementChildren | .Tag | .TagNs | .Forms | .Scripts | .Images | .Embeds { d.shape } else { d.version }
+    let now = match f.kind {
+        .Children => d.shape
+        // A loop over `el.children` that writes text in each child would otherwise find them all again at every step.
+        .ElementChildren | .Tag | .TagNs | .Forms | .Scripts | .Images | .Embeds => d.elements
+        _ => d.version
+    }
     if f.version == now { return }
     f.version = now
     f.items.clear()
@@ -179,8 +185,23 @@ priv fn tokens_of(rt: js.Runtime, this: Handle) -> Vec<str> {
     split_tokens(attr_or_empty(rt.host.doc, t.on, t.attr))
 }
 
-pub fn DOMTokenList_length(rt: js.Runtime, this: Handle) -> u32 { tokens_of(rt, this).len().to_u32() }
-pub fn DOMTokenList_item(rt: js.Runtime, this: Handle, i: u32) -> Option<str> { tokens_of(rt, this).get_cloned(i.to_u64()) }
+// The DOM already keeps class tokens in first-seen order on every attribute change.
+pub fn DOMTokenList_length(rt: js.Runtime, this: Handle) -> u32 {
+    let t: view DOMTokenList = rt.host.slots.dom_token_list.at[this.ix]
+    if t.attr == base.atom.CLASS { return rt.host.doc.nodes[t.on.ix].classes.len().to_u32() }
+    tokens_of(rt, this).len().to_u32()
+}
+
+pub fn DOMTokenList_item(rt: js.Runtime, this: Handle, i: u32) -> Option<str> {
+    let t: view DOMTokenList = rt.host.slots.dom_token_list.at[this.ix]
+    if t.attr == base.atom.CLASS {
+        let classes: [base.Atom] = rt.host.doc.nodes[t.on.ix].classes
+        if i >= classes.len() { return .None }
+        return .Some(base.own(rt.host.doc.atoms.text(classes[i])))
+    }
+    tokens_of(rt, this).get_cloned(i.to_u64())
+}
+
 pub fn DOMTokenList_contains(rt: js.Runtime, this: Handle, token: str) -> bool {
     let t: view DOMTokenList = rt.host.slots.dom_token_list.at[this.ix]
     if t.attr == base.atom.CLASS {

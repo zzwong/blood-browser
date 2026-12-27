@@ -32,6 +32,7 @@ priv fn pending_navigation(mut p: Page) -> bool {
     }
     // Nobody is there to ask, so an objection changes nothing.
     let here = p.host.at
+    if !(p.host.view.arrival is .Traverse) { journal_scroll(mut p.host) }
     let _ = p.may_leave(here)
     let from = p.host.doc.url.clone()
     if frame {

@@ -39,6 +39,61 @@ test "module workers link imported bindings and have their own time origin" {
     assert worker_wait(mut p, "report && report[0]===6 && report[1]>=performance.timeOrigin")
 }
 
+test "classic and module workers have 128 MiB headroom" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let _ = p.set_content("<p>hi", "https://a.test/p")
+    let _ = p.evaluate("var source=URL.createObjectURL(new Blob([\"var keep=[];for(var i=0;i<128;i++)keep.push(new Array(16384).fill(i));postMessage('ok')\"],{type:'text/javascript'})),classicResult,moduleResult;{const worker=new Worker(source);worker.onmessage=e=>classicResult=e.data;worker.onerror=e=>classicResult=e.message}{const worker=new Worker(source,{type:'module'});worker.onmessage=e=>moduleResult=e.data;worker.onerror=e=>moduleResult=e.message}")?
+    assert worker_wait(mut p, "classicResult==='ok' && moduleResult==='ok'")
+}
+
+test "classic worker heap overflow remains bounded" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let _ = p.set_content("<p>hi", "https://a.test/p")
+    let _ = p.evaluate("var source=URL.createObjectURL(new Blob([\"var keep=[];for(var i=0;i<1024;i++)keep.push(new Array(16384).fill(i));postMessage('unexpected')\"],{type:'text/javascript'})),result;const worker=new Worker(source);worker.onmessage=e=>result=e.data;worker.onerror=e=>result=e.message")?
+    assert worker_wait(mut p, "result && result.includes('heap limit')")
+}
+
+test "concurrent worker heaps remain independently bounded" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let _ = p.set_content("<p>hi", "https://a.test/p")
+    let _ = p.evaluate("var source=URL.createObjectURL(new Blob([\"var keep=[];for(var i=0;i<128;i++)keep.push(new Array(16384).fill(i));postMessage('ok')\"],{type:'text/javascript'})),results=[];for(const type of ['classic','module','classic','module']){const worker=new Worker(source,{type});worker.onmessage=e=>results.push(e.data);worker.onerror=e=>results.push(e.message)}")?
+    assert worker_wait(mut p, "results.length===4 && results.every(x=>x==='ok')")
+}
+
+test "retiring workers releases pending mail but preserves messages to the page" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let _ = p.set_content("<p>hi", "https://a.test/p")
+    let _ = p.evaluate(r#"var src=URL.createObjectURL(new Blob(["postMessage('kept');close()"],{type:'text/javascript'}));
+        for(let i=0;i<8;i++){let w=new Worker(src);w.postMessage('pending');w.terminate()}"#)?
+    assert p.host.platform.mail.len() == 0
+    assert p.host.platform.mail_bytes == 0
+    let _ = p.evaluate("var delivered='',live=new Worker(src);live.onmessage=e=>delivered=e.data")?
+    assert worker_wait(mut p, "delivered==='kept'")
+    assert p.host.platform.mail.len() == 0
+    assert p.host.platform.mail_bytes == 0
+}
+
+test "stopped worker heaps are reclaimed before sequential replacements" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let _ = p.set_content("<p>hi", "https://a.test/p")
+    let _ = p.evaluate("var source=URL.createObjectURL(new Blob([\"postMessage('ready')\"],{type:'text/javascript'})),round=0;function next(){const worker=new Worker(source);worker.onmessage=()=>{worker.terminate();setTimeout(()=>{round++;if(round<8)next()},0)}}next()")?
+    assert worker_wait(mut p, "round===8")
+    let stopped: u32 = 0
+    let gone: u32 = 0
+    for w in p.host.platform.workers {
+        if w.stopped {
+            stopped += 1
+            if w.doc < p.host.documents() && p.host.parked[w.doc].view.gone { gone += 1 }
+        }
+    }
+    assert stopped == 8 && gone == stopped
+}
+
 test "broadcast channel crosses a worker heap without exposing sender objects" {
     let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
     defer p.close()

@@ -155,15 +155,20 @@ priv fn copy_buffer_prefix(mut rt: Runtime, dst: Value, src: Value, start: u64, 
     rt.buffers[to] = move into
 }
 
-/// Copy `count` elements from one view to another of the same kind, as a block. `false` when that isn't the same as
-/// copying them one by one: other kinds, elements out of bounds, one buffer.
-priv fn copy_elements(mut rt: Runtime, dst: Value, to: u64, src: Value, from: u64, count: u64) -> bool {
+/// Only `set` snapshots the source when views alias. A `slice` species can return
+/// a view that must see earlier writes in the same operation.
+priv fn copy_elements(mut rt: Runtime, dst: Value, to: u64, src: Value, from: u64, count: u64, snapshot: bool = false) -> bool {
     if rt.hidden(dst, 3) != rt.hidden(src, 3) { return false }
     let .Some(a) = view_span(rt, src) else { return false }
     let .Some(b) = view_span(rt, dst) else { return false }
     let width = WIDTHS[rt.hidden(src, 3).ix()]
-    if a.index == b.index || (from + count) * width > a.bytes || (to + count) * width > b.bytes { return false }
+    if (from + count) * width > a.bytes || (to + count) * width > b.bytes { return false }
     if count == 0 { return true }
+    if a.index == b.index {
+        if !snapshot { return false }
+        rt.buffers[b.index].copy_within(b.off + to * width, a.off + from * width, count * width)
+        return true
+    }
     let into = std.mem.take(mut rt.buffers[b.index])
     into.copy_from_slice(b.off + to * width, rt.buffers[a.index], a.off + from * width, count * width)
     rt.buffers[b.index] = move into

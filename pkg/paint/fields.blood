@@ -38,12 +38,32 @@ priv fn editor_rows(text: str, run: fonts.Run, width: f32) -> Vec<u64> {
     ends
 }
 
+priv fn editor_line_height(ts: css.TextStyle, m: fonts.Metrics) -> f32 {
+    max2(1.0, match ts.line_height {
+        .Normal => m.ascent.round() + m.descent.round() + m.line_gap.round(), .Px(v) => v, .Number(v) => v*ts.size
+    })
+}
+
+/// A textarea's contents, before padding. A final newline in the value
+/// gives the caret an empty row, even though there is nothing to paint.
+pub fn editor_size(mut db: fonts.FontDb, ts: css.TextStyle, text: str, width: f32, wrap: bool) -> base.Size {
+    let height = editor_line_height(ts, primary_metrics(mut db,ts))
+    let rows: u64 = 0
+    let widest: f32 = 0.0
+    for line in text.split("\n") {
+        rows += 1
+        if line.is_empty() { continue }
+        let run = shape_line(mut db,ts,line)
+        if wrap { rows += editor_rows(line, run, width).len() - 1 }
+        else { widest = max2(widest,run.width) }
+    }
+    base.Size { w: widest, h: rows.to_f32() * height }
+}
+
 priv fn draw_editor(mut p: Painter, mut db: fonts.FontDb, ts: css.TextStyle, text: str, area: base.Rect, color: base.Color, wrap: bool) {
     let m = primary_metrics(mut db,ts)
     let normal = m.ascent.round() + m.descent.round() + m.line_gap.round()
-    let height = max2(1.0, match ts.line_height {
-        .Normal => normal, .Px(v) => v, .Number(v) => v*ts.size
-    })
+    let height = editor_line_height(ts, m)
     let baseline = m.ascent.round() + ((height-normal)*0.5).floor()
     let top = area.y
     for line in text.lines() {
@@ -62,9 +82,7 @@ priv fn draw_editor(mut p: Painter, mut db: fonts.FontDb, ts: css.TextStyle, tex
 /// The byte of a `<textarea>`'s text at a point of the area it's drawn in, on the rows `draw_editor` makes.
 pub fn editor_place(mut db: fonts.FontDb, ts: css.TextStyle, text: str, width: f32, wrap: bool, x: f32, y: f32) -> u64 {
     let m = primary_metrics(mut db,ts)
-    let height = max2(1.0, match ts.line_height {
-        .Normal => m.ascent.round() + m.descent.round() + m.line_gap.round(), .Px(v) => v, .Number(v) => v*ts.size
-    })
+    let height = editor_line_height(ts, m)
     let top: f32 = 0.0
     let base: u64 = 0
     for line in text.split("\n") {

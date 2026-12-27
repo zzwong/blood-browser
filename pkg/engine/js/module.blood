@@ -507,9 +507,13 @@ priv fn execute_module(mut rt: Runtime, id: u32) {
 priv fn evaluate_graph(mut rt: Runtime, id: u32) -> Value fails { Throw } {
     let stack: Vec<u32> = []
     visit_module(mut rt, id, mut stack, 0)?
-    rt.poll()?
     let root = rt.modules.entries[id].cycle_root
-    rt.modules.entries[if root == NIL { id } else { root }].promise
+    let p = rt.modules.entries[if root == NIL { id } else { root }].promise
+    if rt.terminated && rt.hidden(p, 0).bits == 2 {
+        fail Throw { v: rt.hidden(p, 1) }
+    }
+    rt.poll()?
+    p
 }
 
 priv fn visit_module(mut rt: Runtime, id: u32, mut stack: Vec<u32>, depth: u32) fails { Throw } {

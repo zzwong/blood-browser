@@ -91,3 +91,13 @@ test "WebGL: loss event is queued; restoration invalidates old GL objects" {
         events.join()==='lost,restored' && !g.isContextLost() && !g.isBuffer(old)
         ""","restore")? == js.TRUE
 }
+
+test "WebGL: ordinary draw does not warn" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    let _ = canvas_test_element(mut rt)
+    assert rt.eval_script("""
+        var g=canvas.getContext('webgl');g.clearColor(0,1,0,1);g.clear(g.COLOR_BUFFER_BIT);g.getError()===g.NO_ERROR
+        ""","ordinary")? == js.TRUE
+    assert rt.host.platform.output.is_empty()
+}

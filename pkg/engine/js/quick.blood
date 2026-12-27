@@ -22,15 +22,15 @@ priv const Q_HAS_INSTANCE: u8 = 15
 /// Getter of a typed array's length.
 priv const Q_TYPED_LENGTH: u8 = 16
 
-/// `rt.quick` has a place for the first 64 functions of the first 32 modules.
-priv const QUICK_SIZE: u64 = 2048
+/// `rt.quick` has a place for the first 128 functions of the first 32 modules.
+priv const QUICK_SIZE: u64 = 4096
 
 @inline(always)
 priv fn quick_number(rt: Runtime, f: Value) -> u8 {
     let raw = rt.heap[f.ix() + 2]
     let m = raw & 4095
     let id = (raw >> 12) & 65535
-    if m < 32 && id < 64 { rt.quick[(m << 6) | id] } else { 0 }
+    if m < 32 && id < 128 { rt.quick[(m << 7) | id] } else { 0 }
 }
 
 /// Note which natives these are, once the first realm has them. Realms share the numbers.
@@ -63,7 +63,7 @@ priv fn note_quick(mut rt: Runtime, f: Value, q: u8) {
     let raw = rt.heap[f.ix() + 2]
     let m = raw & 4095
     let id = (raw >> 12) & 65535
-    if m < 32 && id < 64 { rt.quick[(m << 6) | id] = q }
+    if m < 32 && id < 128 { rt.quick[(m << 7) | id] = q }
 }
 
 /// Function `q` with its window at `at`: itself, `this` and `argc` arguments. No script can run in here,

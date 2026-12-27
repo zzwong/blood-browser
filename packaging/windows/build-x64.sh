@@ -28,6 +28,12 @@ done < MANIFEST.txt
 "$trip-gcc" -c "$root/packaging/windows/stack-probe.S" -o "$obj/stack-probe.o"
 "$trip-gcc" -O2 -c "$root/packaging/windows/roots.c" -o "$obj/roots.o"
 "$trip-gcc" -c "$root/packaging/windows/fltused.c" -o "$obj/fltused.o"
-"$CC" --target=x86_64-w64-windows-gnu -fuse-ld=lld -O3 -Wl,--stack,8388608 -static -o "$out" \
-  "$obj"/*.o blood0.res -L"$gcc_dir" -L"$syslib" \
+# blood0.res names the compiler and its version, but it also holds the manifest that turns on UTF-8 and long paths.
+# Link both files. LLD keeps the first of two equal resources, so version.res must stay before blood0.res.
+version=$(sed -n 's/^pub const VERSION: str = "\([0-9]*\.[0-9]*\.[0-9]*\)"$/\1/p' "$root/pkg/app/main.blood")
+IFS=. read -r major minor patch <<<"$version"
+"$trip-windres" -DMAJOR="${major:?no VERSION in pkg/app/main.blood}" -DMINOR="$minor" -DPATCH="$patch" \
+  -O res "$root/packaging/windows/version.rc" "$obj/version.res"
+"$CC" --target=x86_64-w64-windows-gnu -fuse-ld=lld -O3 -Wl,--stack,8388608 -Wl,-Xlink=-force:multipleres -static -o "$out" \
+  "$obj"/*.o "$obj/version.res" blood0.res -L"$gcc_dir" -L"$syslib" \
   -lmingw32 -lgcc -lmingwex -lsynchronization -lbcrypt -lws2_32 -lcrypt32 -lucrt -lmsvcrt -lkernel32

@@ -119,6 +119,19 @@ pub fn WindowOrWorkerGlobalScope_performance(mut rt: js.Runtime) -> js.Value { w
 priv fn performance_epoch(h: Host) -> u64 {
     if h.platform.realm.epoch != 0 { h.platform.realm.epoch } else { h.scheduler.epoch }
 }
+/// Convert the scheduler timeline used internally to the current document's
+/// performance timeline. Both are monotonic nanosecond clocks, so the fixed
+/// epoch offset preserves exact round trips without sampling time again.
+pub fn document_clock(h: Host, scheduler_ms: f64) -> f64 {
+    let scheduler = h.scheduler.epoch.to_f64() / 1000000.0
+    let document = performance_epoch(h).to_f64() / 1000000.0
+    scheduler_ms + scheduler - document
+}
+pub fn scheduler_clock(h: Host, document_ms: f64) -> f64 {
+    let scheduler = h.scheduler.epoch.to_f64() / 1000000.0
+    let document = performance_epoch(h).to_f64() / 1000000.0
+    document_ms + document - scheduler
+}
 pub fn Performance_now(rt: js.Runtime) -> f64 { ((now() - performance_epoch(rt.host)) / 100_000).to_f64() / 10.0 }
 pub fn Performance_time_origin(rt: js.Runtime) -> f64 {
     rt.host.io.epoch_ms + (performance_epoch(rt.host).to_f64() - rt.host.io.epoch_ns.to_f64()) / 1000000.0

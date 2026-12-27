@@ -10,6 +10,17 @@ priv fn as_output(end: End) -> Output {
     }
 }
 
+priv enum BatchStep { Print(Finished), GiveUp, Wait }
+
+/// What to do after page `done`. Results that are in come before giving up: once every slot is empty,
+/// each page that was started has one.
+priv fn batch_step(mut p: Pool, done: u64) -> BatchStep {
+    if p.finished.find_index({ f => f.ticket == done + 1 }) is .Some(i) {
+        if move (try p.finished.swap_remove(i)) is .Ok(f) { return .Print(move f) }
+    }
+    if p.stats.spawn_failed >= 3 && count(p, .Empty) == p.config.size { .GiveUp } else { .Wait }
+}
+
 /// A sliding window bounds both process count and out-of-order results behind a slow URL.
 priv fn many(b: Batch) -> u8 needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } fails { std.sys.IoError } {
     let poller = std.sys.Poll.open()?
@@ -31,15 +42,17 @@ priv fn many(b: Batch) -> u8 needs { std.sys.Host, std.os.Libc, std.sys.ProcSys,
             next += 1
             p.give(mut poller, slot, next, job.encode(), std.perf.now_ns() + job.timeout_ms * 1_000_000)
         }
-        if p.stats.spawn_failed >= 3 && count(p, .Empty) == width {
-            std.sys.Stdio.eprintln("blood-browser: couldn't start page workers")
-            return 6
-        }
-        if p.finished.find_index({ f => f.ticket == done + 1 }) is .Some(i) {
-            let f = p.finished.swap_remove(i) ?? continue
-            done += 1
-            code = std.num.max(code, emit(b, done, as_output(f.end))?)
-            continue
+        match move batch_step(mut p, done) {
+            .Print(f) => {
+                done += 1
+                code = std.num.max(code, emit(b, done, as_output(f.end))?)
+                continue
+            }
+            .GiveUp => {
+                std.sys.Stdio.eprintln("blood-browser: couldn't start page workers")
+                return 6
+            }
+            .Wait => {}
         }
         events.clear()
         let _ = std.sys.Poll.wait(mut poller, mut events, p.pause())?

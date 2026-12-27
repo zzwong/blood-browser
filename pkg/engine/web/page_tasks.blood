@@ -361,7 +361,9 @@ priv fn next_task(mut p: Page, until: u64) -> u64 {
         a.rank = 0
         p.host.scheduler.alarms.push(move a)
     }
-    let stamp_ms = (stamp - p.host.scheduler.epoch).to_f64() / 1_000_000.0
+    // Internal frame work remains on the scheduler clock. JavaScript-facing
+    // conversions use `document_clock` at their individual API boundaries.
+    let stamp_ms = stamp.saturating_sub(p.host.scheduler.epoch).to_f64() / 1_000_000.0
     if kind is .Animation {
         let handles = frame_handles(mut p.host, a_doc, stamp, handle)
         let saved_doc = p.host.scheduler.frame_doc

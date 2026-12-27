@@ -2,23 +2,35 @@ namespace web
 
 priv fn select_items(d: dom.Document, owner: base.NodeId) -> Vec<base.NodeId> {
     let list: Vec<base.NodeId> = []
-    collect_options(d, owner, false, mut list)
+    let n = option_from(d, owner, d.at(owner).first)
+    while n.is_some() {
+        list.push(n)
+        n = option_from(d, owner, d.next_skipping(n, owner))
+    }
     list
 }
 
-/// Walk through ordinary wrappers, but through at most one optgroup.
-/// The recursive call is bounded to that one level, independent of tree depth.
-priv fn collect_options(d: dom.Document, root: base.NodeId, grouped: bool, mut list: Vec<base.NodeId>) {
-    let n = d.at(root).first
+/// The first option of `owner` at `at` or after it. Looks through ordinary wrappers, but through at most one optgroup.
+priv fn option_from(d: dom.Document, owner: base.NodeId, at: base.NodeId) -> base.NodeId {
+    let n = at
     while n.is_some() {
         match html_tag(d, n) {
-            "option" => list.push(n)
-            "optgroup" => { if !grouped { collect_options(d, n, true, mut list) } }
+            "option" => return n
+            "optgroup" => { if !in_optgroup(d, owner, n) { n = d.next_in(n, owner); continue } }
             "select" | "datalist" | "hr" | "selectedcontent" => {}
-            _ => { n = d.next_in(n, root); continue }
+            _ => { n = d.next_in(n, owner); continue }
         }
-        n = d.next_skipping(n, root)
+        n = d.next_skipping(n, owner)
     }
+    base.NO_NODE
+}
+priv fn in_optgroup(d: dom.Document, owner: base.NodeId, n: base.NodeId) -> bool {
+    let p = d.at(n).parent
+    while p.is_some() && p != owner {
+        if html_tag(d, p) == "optgroup" { return true }
+        p = d.at(p).parent
+    }
+    false
 }
 
 /// The same boundaries in reverse. Placeholder labels cannot be grouped.
@@ -61,9 +73,6 @@ priv fn option_mark(mut d: dom.Document, n: base.NodeId, value: bool) {
 priv fn selected_items(d: dom.Document, owner: base.NodeId) -> Vec<base.NodeId> {
     let multiple = has_html(d, owner, "multiple")
     let fallback = base.NO_NODE
-    // The select itself records an explicit value/index miss. Dirtiness
-    // of an option is independent: deselecting it can select the fallback.
-    let empty = d.at(owner).flags & dom.F_CHECKED_DIRTY != 0
     let list: Vec<base.NodeId> = []
     for n in select_items(d, owner) {
         if fallback.is_none() && !option_disabled(d, n) { fallback = n }
@@ -72,10 +81,14 @@ priv fn selected_items(d: dom.Document, owner: base.NodeId) -> Vec<base.NodeId> 
             list.push(n)
         }
     }
-    if !empty && !multiple && list.is_empty() && fallback.is_some() && (web.bind.integer(ha(d, owner, "size")) ?? 0) <= 1 {
-        list.push(fallback)
-    }
+    if !multiple && list.is_empty() && fallback.is_some() && shows_fallback(d, owner) { list.push(fallback) }
     list
+}
+/// Whether a select for one option takes its first one when none is marked.
+priv fn shows_fallback(d: dom.Document, owner: base.NodeId) -> bool {
+    // The select itself records an explicit value/index miss. Dirtiness
+    // of an option is independent: deselecting it can select the fallback.
+    d.at(owner).flags & dom.F_CHECKED_DIRTY == 0 && (web.bind.integer(ha(d, owner, "size")) ?? 0) <= 1
 }
 
 priv fn select_only(mut d: dom.Document, owner: base.NodeId, which: base.NodeId) {
@@ -140,7 +153,28 @@ pub fn HTMLOptionElement_index(d: dom.Document, this: base.NodeId) -> i32 {
 }
 pub fn HTMLOptionElement_selected(d: dom.Document, this: base.NodeId) -> bool {
     let owner = option_select(d, this)
-    if owner.is_none() { option_marked(d, this) } else { selected_items(d, owner).contains(this) }
+    let marked = option_marked(d, this)
+    if owner.is_none() || has_html(d, owner, "multiple") { return marked }
+    // Of several marked options the last one counts. What `selected_items` says of one option, without listing them all:
+    // a script that asks every option would otherwise take time by the square of their number.
+    if marked {
+        let n = option_from(d, owner, d.next_skipping(this, owner))
+        while n.is_some() {
+            if option_marked(d, n) { return false }
+            n = option_from(d, owner, d.next_skipping(n, owner))
+        }
+        return true
+    }
+    // With none marked it's the first that isn't disabled.
+    if !shows_fallback(d, owner) { return false }
+    let first = base.NO_NODE
+    let n = option_from(d, owner, d.at(owner).first)
+    while n.is_some() {
+        if first.is_none() && !option_disabled(d, n) { first = n; if first != this { return false } }
+        if option_marked(d, n) { return false }
+        n = option_from(d, owner, d.next_skipping(n, owner))
+    }
+    first == this
 }
 pub fn HTMLOptionElement_set_selected(mut d: dom.Document, this: base.NodeId, value: bool) {
     let owner = option_select(d, this)

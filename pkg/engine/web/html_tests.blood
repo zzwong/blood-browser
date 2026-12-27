@@ -471,3 +471,35 @@ test "HTML: option text fallback skips HTML images and respects an empty label" 
         J(initial, empty, o.label, o.textContent.includes('hidden'))
         """, "ab visible c,ab visible c,ab visible c,,ab visible c,true")?
 }
+
+test "HTML: an option says it is selected exactly when its select lists it" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    html_fixture(mut rt, "<div id=box></div>")
+    let _ = rt.eval_script("box.same = s => [...s.options].every(o => o.selected === [...s.selectedOptions].includes(o)); box.put = h => { box.innerHTML = h; return box.firstChild }; box.on = s => [...s.options].map(o => +o.selected).join('')", "setup.js")?
+    for c in [
+        ("<select><option>a<option>b<option>c</select>", "100")
+        ("<select><option disabled>a<optgroup disabled><option>b</optgroup><option>c<option>d</select>", "0010")
+        ("<select><option selected>a<option>b<option selected>c</select>", "001")
+        ("<select size=3><option>a<option>b</select>", "00")
+        ("<select multiple><option selected>a<option>b<option selected>c</select>", "101")
+        ("<select><option disabled>a<option disabled>b</select>", "00")
+        ("<select><optgroup><option>a<option selected>b</optgroup><hr><option>c</select>", "010")
+        ("<select></select>", "")
+    ] {
+        check_html(mut rt, "{ let s = box.put('${c.0}'); box.on(s) === '${c.1}' && box.same(s) }")?
+    }
+    check_html(mut rt, "{ let s = box.put('<select><option>a<option>b<option>c</select>'); s.selectedIndex = -1; let x = box.on(s); s.options[1].selected = true; let y = box.on(s); s.options[1].selected = false; x === '000' && y === '010' && box.on(s) === '100' && box.same(s) }")?
+    check_html(mut rt, "{ let s = box.put('<select><option>a<option>b</select>'); s.value = 'none'; let x = box.on(s); s.options[1].remove(); s.add(new Option('n', 'n', false, true)); x === '00' && box.on(s) === '01' && box.same(s) }")?
+}
+
+test "HTML: rows and cells know their numbers in every part of a table" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    html_fixture(mut rt, "<table id=t><tfoot><tr><td>f1<tr><td>f2</tfoot><tbody><tr><th>a<td>b<td>c<tr><td>d</tbody><thead><tr><td>h</thead><tbody><tr><td>e</tbody></table>")
+    let same = "[...t.rows].every((r, i) => r.rowIndex === i && r.sectionRowIndex === (r.parentNode === t ? i : [...r.parentNode.rows].indexOf(r)) && [...r.cells].every((c, k) => c.cellIndex === k))"
+    check_html(mut rt, "$same && [...t.rows].map(r => r.cells[0].textContent).join() === 'h,a,d,e,f1,f2'")?
+    // Rows right in the table, between the bodies, and other nodes in every place.
+    check_html(mut rt, "let r = document.createElement('tr'); t.insertBefore(r, t.tBodies[1]); t.insertBefore(document.createElement('caption'), t.firstChild); t.tBodies[0].insertBefore(document.createElement('div'), t.tBodies[0].firstChild); t.tBodies[0].insertBefore(new Text(' '), t.tBodies[0].firstChild); t.append(document.createElement('tr')); $same && r.rowIndex === 3 && t.rows.length === 8")?
+    check_html(mut rt, "let u = document.createElement('tr'), w = document.createElement('tbody'), x = document.createElement('tr'); w.append(document.createElement('tr'), x); u.rowIndex === -1 && u.sectionRowIndex === -1 && x.rowIndex === -1 && x.sectionRowIndex === 1 && document.createElement('td').cellIndex === -1")?
+}

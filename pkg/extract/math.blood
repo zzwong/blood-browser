@@ -69,6 +69,7 @@ priv fn put_tex(mut w: Out, tex: str, block: bool) {
 }
 
 priv fn enter_mjx(mut k: Walk, doc: dom.Document, n: base.NodeId) -> bool {
+    if k.mute { return false }
     let m = find_math(doc, n)
     let display = math_block(k, doc, n)
     if m.is_some() {

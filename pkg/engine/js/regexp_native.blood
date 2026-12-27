@@ -344,11 +344,17 @@ priv fn rx_dispatch_exec(mut rt: Runtime, o: Value, text: Value, testing: bool) 
     rx_builtin_exec(mut rt, o, text, testing)?
 }
 
-priv fn rx_builtin_exec(mut rt: Runtime, o: Value, text: Value, testing: bool) -> Value fails { Throw } {
-    let index = rt.to_length(rt.get(o, js.sym.LAST_INDEX)?)?
+priv fn rx_cached_slot(rt: Runtime, o: Value) -> u64 {
     let seal = rt.hidden(o, 2)
     let slot = if seal.is_undefined() { RX_KEPT } else { seal.bits & (RX_KEPT * 2 - 1) }
-    if slot >= rt.regexp_cache.programs.len() || rx_seal(rt.regexp_cache.programs[slot].ticket, slot.to_u32()) != seal {
+    if slot >= rt.regexp_cache.programs.len() || rx_seal(rt.regexp_cache.programs[slot].ticket, slot.to_u32()) != seal { return RX_KEPT }
+    slot
+}
+
+priv fn rx_builtin_exec(mut rt: Runtime, o: Value, text: Value, testing: bool) -> Value fails { Throw } {
+    let index = rt.to_length(rt.get(o, js.sym.LAST_INDEX)?)?
+    let slot = rx_cached_slot(rt, o)
+    if slot == RX_KEPT {
         slot = rx_compile(mut rt, o, rt.hidden(o, 0), rt.hidden(o, 1))?
     }
     let c = rt.chars(text)

@@ -84,10 +84,12 @@ priv fn mouse_command(mut c: Cdp, mut p: web.Page, v: std.json.Value) fails { Cd
         if p.open_heap(c.input.over) is .Some(h) { web.user_move(mut p.runtimes[h.ix], base.NO_NODE, q); p.close_heap(h) }
     }
     c.input.over = a.doc
+    // Coordinates are in the top viewport. open_heap lends its host to the runtime.
+    let viewport = p.host.inner_size()
     let h = p.open_heap(a.doc) ?? return
     let wheeled = true
     // Outside the window the pointer is over nothing, unless it's dragging from inside.
-    if kind == "mouseMoved" && q.buttons == 0 && (x < 0.0 || y < 0.0 || x >= p.host.inner_size().w || y >= p.host.inner_size().h) {
+    if kind == "mouseMoved" && q.buttons == 0 && (x < 0.0 || y < 0.0 || x >= viewport.w || y >= viewport.h) {
         web.user_move(mut p.runtimes[h.ix], base.NO_NODE, q)
         p.close_heap(h)
         return

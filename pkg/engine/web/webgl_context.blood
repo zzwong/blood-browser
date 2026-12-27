@@ -144,10 +144,29 @@ priv fn gl_apply(mut c: Drawing, name: str, args: webgl.Args, deadline: u64, poo
     move result
 }
 priv fn gl_run(mut rt: js.Runtime, r: Ref, name: str, args: webgl.Args) -> webgl.Reply {
-    if r.cls == CLS_CANVAS_RENDERING_CONTEXT2_D {
-        return gl_apply(mut rt.host.slots.canvas_rendering_context2_d.at[r.ix].ctx,name,args,rt.deadline_ns,rt.host.gl_pool)
+    let result = if r.cls == CLS_CANVAS_RENDERING_CONTEXT2_D {
+        gl_apply(mut rt.host.slots.canvas_rendering_context2_d.at[r.ix].ctx,name,args,rt.deadline_ns,rt.host.gl_pool)
+    } else {
+        gl_apply(mut rt.host.slots.offscreen_canvas_rendering_context2_d.at[r.ix].ctx,name,args,rt.deadline_ns,rt.host.gl_pool)
     }
-    gl_apply(mut rt.host.slots.offscreen_canvas_rendering_context2_d.at[r.ix].ctx,name,args,rt.deadline_ns,rt.host.gl_pool)
+    if gl_of(rt,r).state.draw_cut_off && !gl_of(rt,r).state.warned_draw_cut_off {
+        let limit = if gl_of(rt,r).state.generous_draw_limit { "1.2 s" } else { "350 ms" }
+        let text = "WebGL draw was cut off by the $limit renderer safety limit; partial output may be visible"
+        // Report through both the browser console and the inspector. This is not
+        // a JS call, so page code cannot intercept or suppress the warning.
+        console_line(mut rt,"warn",text)
+        if rt.host.tools.on && rt.host.tools.events.len() < 10_000 {
+            let value = rt.str(text)
+            let args: Vec<js.Root> = [rt.root(value)]
+            let stack = stack_here(mut rt)
+            let doc = rt.host.at
+            let world = world_key(rt)
+            let at = rt.host.io.now_ms()
+            rt.host.tools.events.push(.Console { doc, world, kind:"warn", args, stack, at })
+        }
+        edit_cv(mut rt.host.slots,r) { mut c => c.gl[0].state.warned_draw_cut_off = true }
+    }
+    result
 }
 priv fn gl_key(kind: u32, id: u32) -> u64 { (kind.to_u64()<<32) | id.to_u64() }
 priv fn gl_remember(mut rt: js.Runtime, r: Ref, key: u64, v: js.Value) {

@@ -254,3 +254,29 @@ test "transient failure rotation exhausts normally" {
     }
     assert l.ask(d, 0) is .None
 }
+
+test "an answer too large for UDP is asked for again over TCP" {
+    let d = test_dns("nameserver 10.0.0.2\nnameserver 10.0.0.3\n", "")
+    let l = Lookup.new(d, "example.com", 0, [1, 2])
+    let .Some((first, a, aaaa)) = l.ask(d, 0) else { fail std.NotFound {} }
+    let cut = dns_error(a, 0)
+    cut[2] = cut[2] | 2
+    assert l.take(cut, 0) is .AskStream
+    let .Some((again, out)) = l.ask_stream(d, 0) else { fail std.NotFound {} }
+    assert again == first
+    assert out.len() == a.len() + aaaa.len() + 4
+    assert std.bytes.load_u16_be(out, 0).to_u64() == a.len() && out.view_range(2, 2 + a.len()) == a.view_of()
+    assert l.take(dns_a_answer(a), 0) is .Waiting
+    assert l.take(dns_error(aaaa, 0), 0) is .Done
+    assert l.addrs().len() == 1
+}
+
+test "a truncated answer that holds an address needs no TCP" {
+    let d = test_dns("nameserver 10.0.0.2\n", "")
+    let l = Lookup.new(d, "example.com", 0, [1, 2])
+    let .Some((_, a, _)) = l.ask(d, 0) else { fail std.NotFound {} }
+    let cut = dns_a_answer(a)
+    cut[2] = cut[2] | 2
+    assert l.take(cut, 0) is .Waiting
+    assert l.addrs().len() == 1
+}

@@ -114,7 +114,7 @@ priv fn baseline_drop(g: Svg, n: base.NodeId, m: fonts.Metrics) -> f32 {
     }
 }
 
-priv fn svg_text(mut p: Painter,mut db: fonts.FontDb,g: Svg,n: base.NodeId,a: Pen) {
+priv fn svg_text(mut p: Painter,mut db: fonts.FontDb,g: Svg,n: base.NodeId,a: Pen,depth: u32,mut budget: u32) {
     if !(a.em > 0.0 && a.em < 20000.0) { return }
     let w = TextWalk {}
     walk_text(mut w,g,n,a,a.hidden,0)
@@ -229,9 +229,9 @@ priv fn svg_text(mut p: Painter,mut db: fonts.FontDb,g: Svg,n: base.NodeId,a: Pe
     for r in runs {
         let part = w.parts[r.part]
         if part.hidden || part.path.is_none() { continue }
-        if guides.get_view(part.path.ix) is .Some(line) { paint_on_curve(mut p,mut db,g,part,r,line) }
+        if guides.get_view(part.path.ix) is .Some(line) { paint_on_curve(mut p,mut db,g,part,r,line,depth,mut budget) }
     }
-    for r in runs { if !w.parts[r.part].hidden && w.parts[r.part].path.is_none() { paint_text_run(mut p,mut db,g,n,w,r,bounds,chosen) } }
+    for r in runs { if !w.parts[r.part].hidden && w.parts[r.part].path.is_none() { paint_text_run(mut p,mut db,g,n,w,r,bounds,chosen,depth,mut budget) } }
 }
 
 /// `textLength`: spread the difference between letters, or stretch the letters too.
@@ -252,7 +252,7 @@ priv fn stretch_text(g: Svg, n: base.NodeId, a: Pen, mut runs: Vec<TextRun>, mut
     chunks[0].width = want
 }
 
-priv fn paint_text_run(mut p: Painter, mut db: fonts.FontDb, g: Svg, top: base.NodeId, w: TextWalk, r: TextRun, bounds: base.Rect, chosen: Option<(u64,u64)>) {
+priv fn paint_text_run(mut p: Painter, mut db: fonts.FontDb, g: Svg, top: base.NodeId, w: TextWalk, r: TextRun, bounds: base.Rect, chosen: Option<(u64,u64)>, depth: u32, mut budget: u32) {
     let part = w.parts[r.part]
     let a = part.pen
     let shadowed = false
@@ -282,7 +282,7 @@ priv fn paint_text_run(mut p: Painter, mut db: fonts.FontDb, g: Svg, top: base.N
     } else {
         let q = raster.Path.new()
         run_path(mut db,r.run,r.x,r.y,mut q)
-        svg_text_ink(mut p,g,part.node,a,q,bounds)
+        svg_text_ink(mut p,mut db,g,part.node,a,q,bounds,depth,mut budget)
     }
     text_lines(mut p,g,top,part,r,true)
 }

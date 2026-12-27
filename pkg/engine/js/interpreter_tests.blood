@@ -319,3 +319,16 @@ test "this, new.target and super in arrow functions and evals inside a direct ev
 test "the source text of a class without a constructor" {
     verify_script("class A{x=1} class B extends A{} var C=class{},D=eval('(class { static z = 1 })'); var out=[A,B,C,D,new Proxy(B,{})].map(String); out.push(A.bind().toString()); out.join('|')", "class A{x=1}|class B extends A{}|class{}|class { static z = 1 }|function () { [native code] }|function () { [native code] }")?
 }
+
+test "an object keyed by powers of two keeps no list up to the largest" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    // What TypeScript makes of an enum of flags.
+    let flags = rt.eval_script("var F = {}; for (let i = 0; i < 28; i++) F[F['f' + i] = 1 << i] = 'f' + i; F", "test.js")?
+    assert rt.list_cap(rt.elems(flags.ix())) <= 2048
+    let seen = rt.eval_script("[Object.keys(F).length, Object.keys(F).slice(9, 13), Object.keys(F)[28], F[1], F[1024], F[2048], F[134217728], F.f27, F[3], 4096 in F, 4097 in F, delete F[4096], F[4096]].join()", "test.js")?
+    assert rt.to_text(seen)? == "56,512,1024,2048,4096,f0,f0,f10,f11,f27,134217728,,true,false,true,"
+    // Keys without large gaps still share one, in whatever steps they come.
+    let near = rt.eval_script("var N = {}; for (let i = 0; i < 5000; i++) N[i * 3] = i; N", "test.js")?
+    assert rt.list_cap(rt.elems(near.ix())) >= 14998
+}

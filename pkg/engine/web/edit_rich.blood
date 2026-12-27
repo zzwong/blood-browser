@@ -338,8 +338,9 @@ priv fn caret_back(c: Spots, k: u64) -> u64 {
     caret_step(c, k, false)
 }
 
-/// One edit of the editable element `top`. False when it changes nothing.
-priv fn rich_edit(mut rt: js.Runtime, top: base.NodeId, kind: str, data: str) -> bool fails { js.Throw } {
+/// The selection in document order, expanded over the characters a
+/// deletion will remove. A beforeinput listener can change it before the edit.
+priv fn edit_bounds(mut rt: js.Runtime, top: base.NodeId, kind: str) -> (Bound, Bound) {
     let (anchor, focus) = edit_ends(mut rt, top)
     let turned = compare_bounds(rt.host.doc, focus, anchor) < 0
     let a = if turned { focus } else { anchor }
@@ -349,12 +350,47 @@ priv fn rich_edit(mut rt: js.Runtime, top: base.NodeId, kind: str, data: str) ->
         let c = caret_spots(mut rt.host, top)
         let k = caret_index(rt.host.doc, c, a)
         let to = delete_reach(mut rt.host, c, k, kind)
-        if to == k { return false }
+        if to == k { return (a, b) }
         let lo = std.num.min(k, to)
         let hi = std.num.max(k, to)
         a = c.list[lo].at
         b = c.list[hi - 1].end
     }
+    (a, b)
+}
+
+/// At the end of a text node a forward range starts in the following
+/// inline content. Do not cross a block or move an insertion caret.
+priv fn range_start(h: Host, top: base.NodeId, a: Bound, b: Bound) -> Bound {
+    if a == b || !text_node(h.doc, a.node) || a.at != node_length(h.doc, a.node) { return a }
+    let next = h.doc.next_skipping(a.node, block_of(h.doc, a.node, top))
+    if next.is_none() || !(h.doc.at(next).kind is .Element) || edit_atomic(h.doc, next) { return a }
+    let style = style_of(h, next)
+    if style >= h.view.styles.pool.len() { return a }
+    let start = match h.view.styles.pool[style].display {
+        .InlineFlex | .InlineGrid => Bound { node: next }
+        .Inline | .InlineBlock => first_place(h.doc, next)
+        _ => return a
+    }
+    if compare_bounds(h.doc, start, b) < 0 { start } else { a }
+}
+
+priv fn edit_target_ranges(mut rt: js.Runtime, n: base.NodeId, kind: str) -> Vec<Handle> {
+    if is_field(rt.host.doc, n) || kind is "historyUndo" | "historyRedo" { return [] }
+    let top = editing_host(rt.host.doc, n)
+    if top.is_none() { return [] }
+    let (a, b) = edit_bounds(mut rt, top, kind)
+    let start = range_start(rt.host, top, a, b)
+    let init = StaticRangeInit { start_container: start.node, start_offset: start.at, end_container: b.node, end_offset: b.at }
+    let r = StaticRange_new(mut rt, init) catch { js.Throw { .. } => return [] }
+    [r]
+}
+
+/// One edit of the editable element `top`. False when it changes nothing.
+priv fn rich_edit(mut rt: js.Runtime, top: base.NodeId, kind: str, data: str) -> bool fails { js.Throw } {
+    let (a, b) = edit_bounds(mut rt, top, kind)
+    let deletes = kind.starts_with("delete")
+    if a == b && deletes { return false }
     // Only the edit after the one that emptied it brings formatting back.
     let kept = std.mem.take(mut rt.host.events.input.styles)
     let at = if a != b { delete_between(mut rt, top, a, b)? } else { a }

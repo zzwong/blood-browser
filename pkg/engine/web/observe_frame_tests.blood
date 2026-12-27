@@ -202,3 +202,12 @@ test "only the active document uses the animation frame deadline" {
     h.schedule(.Animation, 4, 0, false)
     assert h.scheduler.alarms[3].at >= epoch + ADVANCE_FRAME_NS
 }
+
+test "observers: content box excludes stable scrollbar gutters" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    lab(mut rt, "<!doctype html><div id=a style='width:300px;height:100px;overflow:auto;scrollbar-gutter:stable'><div style='height:400px'></div></div><div id=b style='width:300px;height:100px;overflow:auto;scrollbar-gutter:stable both-edges'><div style='width:400px;height:400px'></div></div><div id=c style='width:300px;height:100px;overflow:auto;scrollbar-gutter:auto'><div style='height:400px'></div></div>")
+    assert run(mut rt, "var sizes=[]; for (let x of [a,b,c]) new ResizeObserver(([e]) => sizes.push([e.target.id,e.contentRect.width,e.contentBoxSize[0].inlineSize,e.borderBoxSize[0].inlineSize,e.target.clientWidth].join(':'))).observe(x); 1") == "1"
+    run_frame(mut rt, [], 16.0)
+    assert run(mut rt, "sizes.sort().join(',')") == "a:285:285:300:285,b:270:270:300:270,c:300:300:300:300"
+}

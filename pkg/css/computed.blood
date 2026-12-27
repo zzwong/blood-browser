@@ -289,8 +289,10 @@ pub struct TextStyle {
     pub variants: Vec<(u16, str, u32)> = []
     pub shadows: Vec<Shadow>
     pub fill: Option<base.Color>
-    /// `-webkit-text-stroke`: painted over the fill, centred on the outline.
+    /// `-webkit-text-stroke`: its paint order may put the fill over the outline.
     pub stroke_width: f32 = 0.0
+    /// CSS `paint-order`: the position of text stroke relative to fill.
+    pub stroke_order: u8 = 1
     pub stroke: Option<base.Color> = .None
     /// Opening and closing marks in pairs. Empty means the language's own.
     pub quotes: Vec<str> = []

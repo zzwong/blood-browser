@@ -185,9 +185,13 @@ priv struct Blur {
     wide: u64
 }
 
-priv fn blur_plan(n: u64, sigma: f32) -> Blur {
+priv fn blur_plan(n: u64, sigma: f32, with_line: bool = true) -> Blur {
     let s = clamp32(sigma, 0.0, 682.0)
-    let g = Blur { src: Vec.filled(n, 0.0), tmp: Vec.filled(n, 0.0), weights: [], r: 0, wide: 0 }
+    let g = Blur {
+        src: if with_line { Vec.filled(n, 0.0) } else { [] }
+        tmp: if with_line { Vec.filled(n, 0.0) } else { [] }
+        weights: [], r: 0, wide: 0
+    }
     if s >= 2.0 {
         // Variance of a discrete box of radius r is r(r+1)/3.
         let r = ((s * s + 0.25).sqrt() - 0.5).floor()
@@ -274,6 +278,122 @@ priv fn blur_bytes(mut d: [u8], w: u64, h: u64, channels: u64, sx: f32, sy: f32)
     blur_region(mut d,w,h,channels,sx,sy,active)
 }
 
+priv fn box_pass_strip(src: [f32], mut dst: [f32], n: u64, r: u64, cols: u64) {
+    let k = 1.0 / (2.0 * r.to_f32() + 1.0)
+    if cols == 16 {
+        let sum: [f64; 16] = [0.0; 16]
+        let pre = std.num.min(n, r)
+        for j in 0..pre {
+            let base = j * 16
+            for c in 0..16 { sum[c] += src[base + c].to_f64() }
+        }
+        for i in 0..n {
+            if i + r < n {
+                let base = (i + r) * 16
+                for c in 0..16 { sum[c] += src[base + c].to_f64() }
+            }
+            if i > r {
+                let base = (i - r - 1) * 16
+                for c in 0..16 { sum[c] -= src[base + c].to_f64() }
+            }
+            let out = i * 16
+            for c in 0..16 { dst[out + c] = sum[c].to_f32() * k }
+        }
+    } else {
+        let sum: [f64; 4] = [0.0; 4]
+        let pre = std.num.min(n, r)
+        for j in 0..pre {
+            let base = j * 4
+            for c in 0..4 { sum[c] += src[base + c].to_f64() }
+        }
+        for i in 0..n {
+            if i + r < n {
+                let base = (i + r) * 4
+                for c in 0..4 { sum[c] += src[base + c].to_f64() }
+            }
+            if i > r {
+                let base = (i - r - 1) * 4
+                for c in 0..4 { sum[c] -= src[base + c].to_f64() }
+            }
+            let out = i * 4
+            for c in 0..4 { dst[out + c] = sum[c].to_f32() * k }
+        }
+    }
+}
+
+priv fn blur_strip_16(g: Blur, mut d: [u8], at: u64, n: u64, stride: u64, mut src: Vec<f32>, mut tmp: Vec<f32>) {
+    for i in 0..n {
+        let s = at + i * stride
+        let b = i * 16
+        for c in 0..16 { src[b + c] = d[s + c].to_f32() }
+    }
+    if g.weights.is_empty() {
+        for j in 0..3 {
+            let r = if j < g.wide { g.r + 1 } else { g.r }
+            box_pass_strip(src, mut tmp, n, r, 16)
+            std.mem.swap(mut src, mut tmp)
+        }
+        for i in 0..n {
+            let s = at + i * stride
+            let b = i * 16
+            for c in 0..16 { d[s + c] = (src[b + c] + 0.5).to_u8() }
+        }
+    } else {
+        let w0 = g.weights[0]
+        for i in 0..n {
+            let acc: [f32; 16] = [0.0; 16]
+            let b0 = i * 16
+            for c in 0..16 { acc[c] = src[b0 + c] * w0 }
+            for j in 1..=g.r {
+                let wj = g.weights[j]
+                if i >= j {
+                    let bp = (i - j) * 16
+                    for c in 0..16 { acc[c] += src[bp + c] * wj }
+                }
+                if i + j < n {
+                    let bn = (i + j) * 16
+                    for c in 0..16 { acc[c] += src[bn + c] * wj }
+                }
+            }
+            let s = at + i * stride
+            for c in 0..16 { d[s + c] = (acc[c] + 0.5).to_u8() }
+        }
+    }
+}
+
+priv fn blur_row_4(g: Blur, mut d: [u8], at: u64, n: u64, mut src: Vec<f32>, mut tmp: Vec<f32>) {
+    let total = n * 4
+    for i in 0..total { src[i] = d[at + i].to_f32() }
+    if g.weights.is_empty() {
+        for j in 0..3 {
+            let r = if j < g.wide { g.r + 1 } else { g.r }
+            box_pass_strip(src, mut tmp, n, r, 4)
+            std.mem.swap(mut src, mut tmp)
+        }
+        for i in 0..total { d[at + i] = (src[i] + 0.5).to_u8() }
+    } else {
+        let w0 = g.weights[0]
+        for i in 0..n {
+            let acc: [f32; 4] = [0.0; 4]
+            let b0 = i * 4
+            for c in 0..4 { acc[c] = src[b0 + c] * w0 }
+            for j in 1..=g.r {
+                let wj = g.weights[j]
+                if i >= j {
+                    let bp = (i - j) * 4
+                    for c in 0..4 { acc[c] += src[bp + c] * wj }
+                }
+                if i + j < n {
+                    let bn = (i + j) * 4
+                    for c in 0..4 { acc[c] += src[bn + c] * wj }
+                }
+            }
+            let s = at + b0
+            for c in 0..4 { d[s + c] = (acc[c] + 0.5).to_u8() }
+        }
+    }
+}
+
 priv fn blur_region(mut d:[u8], w:u64, h:u64, channels:u64, sx:f32, sy:f32, active:(u64,u64,u64,u64)) {
     let stride = w * channels
     // Keep the entire halo of all three box passes. At either edge of a
@@ -286,14 +406,40 @@ priv fn blur_region(mut d:[u8], w:u64, h:u64, channels:u64, sx:f32, sy:f32, acti
     let t = if active.1 > ry { active.1-ry } else { 0 }
     let b = std.num.min(h,active.3+ry)
     if sx > 0.0 {
-        let g = blur_plan(r-l,sx)
-        for y in active.1..active.3 {
-            for ch in 0..channels { g.line(mut d,y*stride+l*channels+ch,channels) }
+        let n = r - l
+        let use_row_4 = channels == 4 && n > 0 && n <= 16384
+        let g = blur_plan(n, sx, !use_row_4)
+        if use_row_4 {
+            let src = Vec.filled(n * 4, 0.0f32)
+            let tmp = Vec.filled(n * 4, 0.0f32)
+            for y in active.1..active.3 {
+                blur_row_4(g, mut d, y * stride + l * 4, n, mut src, mut tmp)
+            }
+        } else {
+            for y in active.1..active.3 {
+                for ch in 0..channels { g.line(mut d,y*stride+l*channels+ch,channels) }
+            }
         }
     }
     if sy > 0.0 {
-        let g = blur_plan(b-t,sy)
-        for x in l*channels..r*channels { g.line(mut d,t*stride+x,stride) }
+        let n = b - t
+        let x = l * channels
+        let x_end = r * channels
+        let use_strip = n > 0 && n <= 16384 && x_end - x >= 16
+        let need_tail = !use_strip || (x_end - x) % 16 != 0
+        let g = blur_plan(n, sy, need_tail)
+        if use_strip {
+            let src = Vec.filled(n * 16, 0.0f32)
+            let tmp = Vec.filled(n * 16, 0.0f32)
+            while x + 16 <= x_end {
+                blur_strip_16(g, mut d, t * stride + x, n, stride, mut src, mut tmp)
+                x += 16
+            }
+        }
+        while x < x_end {
+            g.line(mut d, t * stride + x, stride)
+            x += 1
+        }
     }
 }
 

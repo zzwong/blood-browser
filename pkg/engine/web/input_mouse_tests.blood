@@ -29,6 +29,32 @@ test "input: Chrome pointer order, focus, double click, trusted payloads" {
     assert p.evaluate("info")? == "\"60:30:1:0:1:mouse:true:true 60:30:2:0:1:mouse:true:true \""
 }
 
+test "input: click preserves selection made by a focus handler" {
+    let p = input_page("<input id=x value=12 onfocus='this.select()'>")?
+    defer p.close()
+    p.click("#x")?
+    assert p.evaluate("[x.selectionStart,x.selectionEnd].join(':')")? == "\"0:2\""
+    p.type_text("#x", "7")?
+    assert p.evaluate("x.value")? == "\"7\""
+}
+
+test "input: clicks move the caret without a focus selection" {
+    let p = input_page("<input id=x value=abcdef><textarea id=t style='position:absolute;left:10px;top:60px;width:100px;height:40px;margin:0;padding:0;border:0'>abcdef</textarea>")?
+    defer p.close()
+    p.click("#x")?
+    assert p.evaluate("x.selectionStart===x.selectionEnd&&x.selectionStart>0")? == "true"
+    p.click("#t")?
+    assert p.evaluate("t.selectionStart===t.selectionEnd")? == "true"
+}
+
+test "input: a subsequent click moves the caret after focus selection" {
+    let p = input_page("<input id=x value=abcdef onfocus='this.select()'>")?
+    defer p.close()
+    p.click("#x")?
+    assert p.evaluate("x.selectionStart===0&&x.selectionEnd===6")? == "true"
+    p.click("#x")?
+    assert p.evaluate("x.selectionStart===x.selectionEnd&&x.selectionStart>0")? == "true"
+}
 test "input: preactivation runs before capture, canceled clicks roll back" {
     let p = input_page("<input type=checkbox id=x>")?
     defer p.close()

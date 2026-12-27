@@ -201,6 +201,10 @@ pub struct View {
     pub load_over: bool = false
     /// `history.state` as it came from the history, until a script asks; `scrollRestoration`.
     priv restore: Option<WireGraph> = .None
+    /// Form state from the matching same-origin session-history entry.
+    pub form_restore: Vec<FormState> = []
+    /// Original URL of the history entry that supplied `form_restore`.
+    pub form_restore_url: str = ""
     pub manual_scroll: bool = false
     /// It hears `beforeunload` or `unload` now, and has heard that it goes: win_unload.blood.
     /// `javascript:` addresses it was sent to.

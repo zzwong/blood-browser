@@ -373,3 +373,15 @@ test "a text field asking for a share of no height measures its letters" {
         assert page_says(html, "[...document.querySelectorAll('input')].map(e=>e.offsetHeight).join()") == "\"18,40,40,50\""
     }
 }
+
+test "HTML text paint-order paints stroke before its fill" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let html = "<body style='margin:0;background:#333;font:bold 80px sans-serif;color:#fff;-webkit-text-stroke:14px #000'><div style='paint-order:stroke fill'>fill</div><div style='paint-order:normal'>normal</div>"
+        let l = look(html, 300, 200)?
+        let first: u32 = 0
+        let second: u32 = 0
+        for y in 0u32..100 { for x in 0u32..300 { if l.at(x,y) == (255,255,255) { first += 1 } } }
+        for y in 100u32..200 { for x in 0u32..300 { if l.at(x,y) == (255,255,255) { second += 1 } } }
+        assert first > 500 && second < 100
+    }
+}

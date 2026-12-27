@@ -120,6 +120,11 @@ priv fn long_text(s: Styles, id: u32, prop_id: u16) -> str {
         if auto && (parent == NO_STYLE || b.position is .Absolute | .Fixed || !(s.pool[parent].display is .Flex | .InlineFlex | .Grid | .InlineGrid)) { return "0px" }
     }
     if id < s.resolved.len() && inherited(s, id, p) is .Some(v) {
+        // `proximity` is the initial strictness for scroll-snap-type. Computed
+        // values omit it, while `mandatory` remains explicit.
+        if p == prop.SCROLL_SNAP_TYPE && v is .Seq(parts) && parts.len() == 2 && parts[1] is .Kw(kw.PROXIMITY) {
+            return val_text(parts[0])
+        }
         if p is prop.BACKGROUND_POSITION_X | prop.BACKGROUND_POSITION_Y { return axis_text(v) }
         if p is prop.OUTLINE_WIDTH | prop.COLUMN_RULE_WIDTH { return px_text(scalar(v)) }
         if key(v) == kw.CURRENTCOLOR { return resolved_color_text(s, id, p, t.color) }

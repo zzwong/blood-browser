@@ -284,16 +284,24 @@ priv fn mock_redirect(mut p: web.Page, id: net.ReqId, req: net.Request, head: ne
 }
 
 priv fn proxy_prompt(mut c: Cdp, mut p: web.Page, id: net.ReqId, challenge: str) {
-    // Of a list by scheme, the first: `http=a:80;https=b:443`.
-    let first = base.own(c.config.proxy[..c.config.proxy.find(";") ?? c.config.proxy.len()])
-    let address = base.own(first[(if (try first.find("=")) is .Ok(i) { i + 1 } else { 0 })..].trim())
-    if (try net.parse_proxy(if address.contains("://") { address } else { "http://$address" })) is .Ok(proxy) {
+    // Pick the same route as the challenged request. A proxy list may begin
+    // with `http=direct://` while HTTPS uses a separate authenticated proxy.
+    let selected: Option<net.Proxy> = .None
+    if c.net.reqs.get_view(id.raw) is .Some(rec) { selected = proxy_for_prompt(c.config, rec.req.url) }
+    if selected is .Some(proxy) {
         let head = net.Head { status: 407, status_text: "Proxy Authentication Required", protocol: "proxy",
             url: "${proxy.scheme}://${proxy.host}:${proxy.port}", redirected: false,
             headers: [net.Header { name: "www-authenticate", value: base.own(challenge) }] }
         if auth_wanted(mut c, id, head) { return }
     }
     answer_failed(mut p, id, "net::ERR_PROXY_AUTH_REQUESTED")
+}
+
+priv fn proxy_for_prompt(config: CdpPageConfig, url: str) -> Option<net.Proxy> {
+    let trial = net.Config {}
+    try { set_proxies(mut trial, config.proxy)? } catch { web.LoadError { .. } => return .None }
+    let parsed = std.url.parse(url) catch { std.Malformed { .. } => return .None }
+    trial.proxy_to(parsed.scheme == "https")
 }
 
 priv fn retry_proxy(mut c: Cdp, mut p: web.Page, id: net.ReqId, req: net.Request, user: str, password: str) {

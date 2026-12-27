@@ -76,6 +76,40 @@ priv fn rx_test_callback(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool
     true
 }
 
+test "regexp split skips misses across poll boundaries and keeps captures and limits" {
+    verify_script("""
+        let r=/([?#])/g, s='a'.repeat(255)+'?'+ 'b'.repeat(256)+'#end';
+        r.lastIndex=7;
+        let a=s.split(r,4);
+        [a[0].length,a[1],a[2].length,a[3],a.length,r.lastIndex,RegExp.$$1,
+         'plain'.split(/[?#]/,1),'文文#字'.split(/#/).join('|')].join(':')
+        """, "255:?:256:#:4:7:#:plain:文文|字")?
+    verify_script("""
+        let a='😀a😀b'.split(/(?=😀)/u);
+        a.join('|')+':'+'ab'.split(/(?:)/).join('|')+':'+'a--b'.split(/--/).join('|')
+        """, "😀a|😀b:a|b:a|b")?
+}
+
+test "regexp split observes species, exec accessors and limit coercion" {
+    verify_script("""
+        let calls=[], exec=RegExp.prototype.exec;
+        let limit={valueOf(){
+          Object.defineProperty(RegExp.prototype,'exec',{get(){calls.push(this.lastIndex);return exec}});
+          return 2;
+        }};
+        'abc#x'.split(/[?#]/,limit).join('|')+':'+calls.join(',')
+        """, "abc|x:0,1,2,3,4")?
+    verify_script("""
+        let r=/x/, splitter;
+        r.constructor={ [Symbol.species]: function(){return splitter=/a/y} };
+        'aab'.split(r).join('|')+':'+splitter.lastIndex
+        """, "||b:0")?
+    verify_script("""
+        let limit={valueOf(){for(let i=0;i<600;i++) new RegExp('x'+i); return 1}};
+        'page?key'.split(/[?#]/,limit)[0]
+        """, "page")?
+}
+
 test "regexp replacements, custom exec and string fallback" {
     let rt = Runtime.new()?
     defer rt.close()

@@ -459,6 +459,12 @@ pub fn set_data(mut rt: js.Runtime, n: base.NodeId, data: str) {
     write_text(mut rt, n, data)
 }
 
+/// `replace_data` at the end, where no range moves and nothing has to be counted.
+priv fn append_text(mut rt: js.Runtime, n: base.NodeId, data: str) {
+    let text = base.own(rt.host.doc.at(n).text)
+    text.push(data)
+    write_text(mut rt, n, text)
+}
 priv fn write_text(mut rt: js.Runtime, n: base.NodeId, text: str) {
     if rt.host.dom.watched.len() > 0 { record_text(mut rt, n) }
     if rt.host.observe { observe_write(mut rt.host, n, "text", base.NO_NODE, "", text) }

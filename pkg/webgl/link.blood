@@ -127,7 +127,7 @@ priv fn link(mut p: Program, shaders: [Shader]) {
     }
 }
 /// What a call of `uniform` gives: numbers as f64, and the family and size its name says.
-priv fn uniform(mut p: Program, location: u32, values: [f64], given: u32, size: u32) -> u32 {
+priv fn uniform(mut p: Program, location: u32, values: [f64], given: u32, size: u32, transpose: bool) -> u32 {
     let index = location & 1023
     if !p.linked || index == 0 || index > p.uniforms.len() { return 1282 }
     let u: view Entry = p.uniforms[index-1]
@@ -142,7 +142,10 @@ priv fn uniform(mut p: Program, location: u32, values: [f64], given: u32, size: 
     let len = std.num.min(values.len(),(u.n*(u.count-element)).to_u64())
     for i in 0..len.to_u32() {
         let j = element*u.n+i
-        let x = values[i]
+        let rows = u.n/cols(u.kind)
+        let local = i%u.n
+        let source = if transpose { i-local + local/rows + (local%rows)*cols(u.kind) } else { i }
+        let x = values[source]
         let v = if kind == FLOAT { x.to_f32() } else if kind == BOOL { truth(x != 0.0) } else { as_bits(wrapped(x)) }
         if picks && wrapped(x) >= 32 { return 1281 }
         if u.vs != 0 { p.vertex.seed[u.vs+j] = v }

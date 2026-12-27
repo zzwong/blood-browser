@@ -56,6 +56,7 @@ priv enum SavedCell {
     Undef, Null, Bool(bool), Number(u64), Text(str), Date(u64), Buffer(str)
     Big { neg: bool, limbs: Vec<u64> }
     View { buffer: u32, off: u64, size: u64, kind: u32, data: bool }
+    Blob { data: str, mime: str, name: str, modified: i64, file: bool }
     Object { size: Option<u32>, names: Vec<str>, values: Vec<u32> }
     Collection { map: bool, keys: Vec<u32>, values: Vec<u32> }
 }
@@ -141,6 +142,13 @@ priv fn pack_value(mut rt: js.Runtime, mut b: Pack, v: js.Value, depth: u32) -> 
             let buffer = pack_cell(mut rt, mut b, source, depth)?
             .View { buffer, off: span.1, size: span.2, kind: rt.hidden(v, 3).ix(), data: c == js.CLASS_DATA_VIEW }
         }
+        js.CLASS_HOST | js.CLASS_HOST_EXOTIC => {
+            let r = unwrap(rt, v)
+            if r.cls != CLS_BLOB && r.cls != CLS_FILE { fail NotFound {} }
+            let blob: view Blob = rt.host.slots.blob.at[r.ix]
+            spend(mut b, ((blob.data.len() + 2) / 3) * 4 + blob.mime.len() + blob.name.len() + 64)?
+            .Blob { data: std.enc.base64_str(blob.data, .Standard), mime: blob.mime.clone(), name: blob.name.clone(), modified: blob.modified, file: r.cls == CLS_FILE }
+        }
         js.CLASS_MAP | js.CLASS_SET => {
             let keys: Vec<u32> = []
             let values: Vec<u32> = []
@@ -201,6 +209,11 @@ priv fn pack_db(mut rt: js.Runtime, ix: u32) -> str fails { NotFound, js.Throw }
     body
 }
 
+priv fn restore_idb_blob(mut rt: js.Runtime, move data: Vec<u8>, move mime: str, move name: str, modified: i64, file: bool) -> Handle {
+    let blob = Blob { data: move data, mime: move mime, name: move name, modified }
+    if file { rt.host.slots.blob.add(move blob, CLS_FILE) } else { add_blob(mut rt, move blob) }
+}
+
 priv fn live_cells(mut rt: js.Runtime, cells: Vec<SavedCell>) -> Vec<js.Value> fails { NotFound, js.Throw } {
     let out: Vec<js.Value> = []
     if cells.len() > CELL_MAX { fail NotFound {} }
@@ -221,6 +234,11 @@ priv fn live_cells(mut rt: js.Runtime, cells: Vec<SavedCell>) -> Vec<js.Value> f
             .Buffer(s) => {
                 let bytes = std.enc.base64_decode_vec(s, .Standard) ?? fail NotFound {}
                 rt.bytes_object(move bytes, false)?
+            }
+            .Blob { data, mime, name, modified, file } => {
+                let data = std.enc.base64_decode_vec(data, .Standard) ?? fail NotFound {}
+                let h = restore_idb_blob(mut rt, move data, mime.clone(), name.clone(), modified, file)
+                wrap_blob(mut rt, h)
             }
             .Object { size, .. } => if size is .Some(n) {
                 lengths += n.to_u64()

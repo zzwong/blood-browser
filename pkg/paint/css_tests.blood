@@ -217,3 +217,88 @@ test "clip rect trims a positioned box, its border and elevated descendants" {
         assert pixel(bmp,60,10) == rgb(0,0,255)
     }
 }
+
+test "appearance-none checkbox paints generated after but native checkbox does not" {
+    let d = dom.Document.new()
+    let html = d.create_element("html")
+    d.append(d.root,html)
+    let custom = d.create_element("input")
+    d.set_attr(custom,base.atom.TYPE,"checkbox")
+    d.set_attr(custom,base.atom.STYLE,"appearance:none;display:block;width:40px;height:40px;background:blue")
+    d.append(html,custom)
+    let native = d.create_element("input")
+    d.set_attr(native,base.atom.TYPE,"checkbox")
+    d.set_attr(native,base.atom.STYLE,"display:block;width:40px;height:40px;background:blue")
+    d.append(html,native)
+    let e = css.Engine.new(css.Media {})
+    e.set_sheets([css.parse_sheet("input::after{content:'';display:block;width:20px;height:20px;background:#ff0000}","")])
+    let st = e.style_all(mut d)
+    let db = fonts.FontDb.new()
+    let tree = layout.run(d,st,mut db,Map.new(),layout.Options { viewport:base.Size { w:80.0,h:100.0 } })
+    let bm = render(tree,d,st,mut db,Images.new(),Options { clip:rect(0.0,0.0,80.0,100.0) })
+    assert pixel(bm,5,5) == rgb(255,0,0)
+    assert pixel(bm,5,45) != rgb(255,0,0)
+}
+
+test "default inline appearance-none checkbox paints generated after" {
+    let d = dom.Document.new()
+    let html = d.create_element("html")
+    d.append(d.root,html)
+    let input = d.create_element("input")
+    d.set_attr(input,base.atom.TYPE,"checkbox")
+    d.set_attr(input,base.atom.STYLE,"appearance:none;width:40px;height:40px;background:blue")
+    d.append(html,input)
+    let e = css.Engine.new(css.Media {})
+    e.set_sheets([css.parse_sheet("input::after{content:'';display:block;width:20px;height:20px;background:white}","")])
+    let st = e.style_all(mut d)
+    let db = fonts.FontDb.new()
+    let tree = layout.run(d,st,mut db,Map.new(),layout.Options { viewport:base.Size { w:80.0,h:80.0 } })
+    let bm = render(tree,d,st,mut db,Images.new(),Options { clip:rect(0.0,0.0,80.0,80.0) })
+    // The UA's default input margin puts the control at (8,8), while
+    // its generated 20x20 square begins at its content origin.
+    assert pixel(bm,10,10) == base.WHITE
+    assert pixel(bm,35,10) == rgb(0,0,255)
+}
+
+test "custom checkboxes without generated content stay adjacent inline" {
+    let d = dom.Document.new()
+    let html = d.create_element("html")
+    d.append(d.root,html)
+    for _ in 0..2 {
+        let input = d.create_element("input")
+        d.set_attr(input,base.atom.TYPE,"checkbox")
+        d.set_attr(input,base.atom.STYLE,"appearance:none;width:20px;height:20px;background:blue")
+        d.append(html,input)
+    }
+    let e = css.Engine.new(css.Media {})
+    let st = e.style_all(mut d)
+    let db = fonts.FontDb.new()
+    let tree = layout.run(d,st,mut db,Map.new(),layout.Options { viewport:base.Size { w:80.0,h:80.0 } })
+    let bm = render(tree,d,st,mut db,Images.new(),Options { clip:rect(0.0,0.0,80.0,80.0) })
+    // Default UA margins put the controls side by side, not in separate
+    // block rows; no pseudo rule must alter that atomic-inline layout.
+    assert pixel(bm,10,10) == rgb(0,0,255)
+    assert pixel(bm,35,10) == rgb(0,0,255)
+    assert pixel(bm,10,35) == base.WHITE
+}
+
+test "generated custom checkboxes stay adjacent inline" {
+    let d = dom.Document.new()
+    let html = d.create_element("html")
+    d.append(d.root,html)
+    for _ in 0..2 {
+        let input = d.create_element("input")
+        d.set_attr(input,base.atom.TYPE,"checkbox")
+        d.set_attr(input,base.atom.STYLE,"appearance:none;width:40px;height:40px;background:blue")
+        d.append(html,input)
+    }
+    let e = css.Engine.new(css.Media {})
+    e.set_sheets([css.parse_sheet("input::after{content:'';display:block;width:20px;height:20px;background:red}","")])
+    let st = e.style_all(mut d)
+    let db = fonts.FontDb.new()
+    let tree = layout.run(d,st,mut db,Map.new(),layout.Options { viewport:base.Size { w:180.0,h:130.0 } })
+    let bm = render(tree,d,st,mut db,Images.new(),Options { clip:rect(0.0,0.0,180.0,130.0) })
+    assert pixel(bm,12,11) == rgb(255,0,0)
+    assert pixel(bm,59,11) == rgb(255,0,0)
+    assert pixel(bm,12,51) != rgb(255,0,0)
+}

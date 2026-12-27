@@ -282,8 +282,9 @@ pub fn Io.job_fail(mut io: Io, j: u32, kind: net.ErrorKind, message: str) needs 
     io.job_detach(j)
     if io.jobs[ji].issuer { io.issuer_came(j, []); return }
     let id = io.jobs[ji].id
+    let cookies = io.jobs[ji].cookies
     if kind == .ProxyAuth && !io.jobs[ji].req.inspect { io.refuse(id, .Proxy, "the proxy rejected the credentials") }
-    else { io.emit(.Failed { id, kind, message: net.own(message), sent: move sent }) }
+    else { io.emit(.Failed { id, kind, message: net.own(message), sent: move sent, cookies }) }
     io.job_free(j)
 }
 
@@ -320,7 +321,7 @@ pub fn Io.job_head(mut io: Io, j: u32, status: u16, reason: str, headers: Vec<ne
     if io.sends_cookies(ji) {
         let rel = io.cookie_rel(ji)
         let nav = io.jobs[ji].req.dest == .Document
-        for h in headers { if h.name == "set-cookie" { io.jar.set_line(io.jobs[ji].url, h.value, CookieFrom.Http, rel, nav, io.unix,cookie_top(io.jobs[ji].req,io.jobs[ji].url),cookie_ancestor(io.jobs[ji].req,io.jobs[ji].url)) } }
+        for h in headers { if h.name == "set-cookie" { io.jobs[ji].cookies = true; io.jar.set_line(io.jobs[ji].url, h.value, CookieFrom.Http, rel, nav, io.unix,cookie_top(io.jobs[ji].req,io.jobs[ji].url),cookie_ancestor(io.jobs[ji].req,io.jobs[ji].url)) } }
     }
     io.jobs[ji].hollow = false
     if status != 304 && !io.check_opaque(j,status,headers) { return false }
@@ -422,7 +423,7 @@ pub fn Io.emit_head(io: Io, ji: u64, status: u16, reason: str, headers: Vec<net.
     }
     io.emit(.Head { id: io.jobs[ji].id, head: net.Head {
         timing: move timing, wire: move wire, status, status_text: net.own(reason), url: io.jobs[ji].url.text.clone(), redirected: io.jobs[ji].hops > 0
-        headers: move list, protocol: net.own(protocol), opaque: io.job_opaque(ji), cors:io.jobs[ji].cors
+        headers: move list, protocol: net.own(protocol), opaque: io.job_opaque(ji), cors:io.jobs[ji].cors, cookies: io.jobs[ji].cookies
         corp_blocked: io.job_opaque(ji) && corp_blocks(headers, io.jobs[ji].url, io.jobs[ji].rel)
     } })
 }
@@ -531,7 +532,7 @@ priv fn Io.job_redirect(mut io: Io, j: u32, status: u16, location: str, reason: 
             cors: io.jobs[ji].cors, end_ns: io.jobs[ji].end_ns }
         let head = Head {
             status, status_text: net.own(reason), url: io.jobs[ji].url.text.clone(), headers: headers.clone()
-            redirected: io.jobs[ji].hops > 1, protocol: net.own(protocol), hop: [move next_req]
+            redirected: io.jobs[ji].hops > 1, protocol: net.own(protocol), hop: [move next_req], cookies: io.jobs[ji].cookies
         }
         io.emit(.Head { id: io.jobs[ji].id, head: move head })
         io.job_free(j)

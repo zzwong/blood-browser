@@ -145,3 +145,16 @@ test "getComputedStyle lists longhands and position pairs, by name" {
     for name in ["background-position","text-decoration","overscroll-behavior-block","border-image-source","width"] { assert all.contains(name) }
     for name in ["background","mask","font","border-image","line-clamp"] { assert !all.contains(name) }
 }
+
+test "computed scroll-snap-type omits default proximity" {
+    let d = dom.Document.new()
+    let h = d.create_element("div")
+    d.append(d.root, h)
+    let e = Engine.new(Media {})
+    e.set_sheets([parse_sheet("div { scroll-snap-type: inline proximity }", "")])
+    let st = e.style_all(mut d)
+    assert computed_text(st, h, .None, "scroll-snap-type") == "inline"
+    e.set_sheets([parse_sheet("div { scroll-snap-type: y mandatory }", "")])
+    st = e.style_all(mut d)
+    assert computed_text(st, h, .None, "scroll-snap-type") == "y mandatory"
+}

@@ -65,3 +65,39 @@ test "input: canceling legacy textInput stops the edit" {
     p.type_text("#x", "z")?
     assert p.evaluate("document.activeElement.value")? == "\"\""
 }
+
+test "beforeinput exposes a static replacement range and reads the selection again after dispatch" {
+    let p = input_page("<div id=x contenteditable><span id=l>Left</span><a id=a href='#' style='display:inline-flex'><span contenteditable=false></span><span>Link</span></a><span id=r>Right</span></div>")?
+    defer p.close()
+    let _ = p.evaluate("""
+        x.focus();const sel=getSelection(),left=l.firstChild,right=r.firstChild;
+        sel.setBaseAndExtent(right,1,left,4);
+        let before,range;
+        x.onbeforeinput=e=>{
+            before=e; range=e.getTargetRanges()[0];
+            sel.collapse(right,2);
+        }
+        """)?
+    p.press("z")?
+    assert p.evaluate("range instanceof StaticRange && range.startContainer===a && range.startOffset===0 && range.endContainer===right && range.endOffset===1")? == "true"
+    assert p.evaluate("before.getTargetRanges().length===0 && right.data==='Rizght'")? == "true"
+}
+
+test "beforeinput expands deletions in editors and returns no ranges for form fields" {
+    let p = input_page("<div id=x contenteditable>Hello</div><textarea id=f></textarea>")?
+    defer p.close()
+    let _ = p.evaluate("""
+        x.focus();getSelection().collapse(x.firstChild,3);let log=[];
+        document.onbeforeinput=e=>{
+            const rs=e.getTargetRanges();
+            log.push(rs.length ? [rs[0].startOffset,rs[0].endOffset].join('-') : 'empty');
+            e.preventDefault();
+        }
+        """)?
+    p.press("Backspace")?
+    p.press("Delete")?
+    p.press("a")?
+    let _ = p.evaluate("f.focus()")?
+    p.press("a")?
+    assert p.evaluate("log.join()")? == "\"2-3,3-4,3-3,empty\""
+}

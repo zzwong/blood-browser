@@ -8,6 +8,8 @@ namespace net
 @derive(Copy, Eq, Hash, Show)
 pub struct ReqId { pub raw: u64 }
 
+pub const FONT_CACHE: str = "fonts.idx"
+
 /// What the bytes are for. Sets priority, the `Accept` and `Sec-Fetch-Dest` headers, and which
 /// requests a caller may block (`Config.block`).
 @derive(Copy, Eq, Hash, Show)
@@ -117,6 +119,8 @@ pub struct PeerInfo {
     pub cipher: str
     pub group: str
     pub subject: str
+    /// DNS names and textual IP addresses from the leaf certificate subjectAltName.
+    pub san: Vec<str>
     pub issuer: str
     pub start: i64
     pub end: i64
@@ -166,6 +170,8 @@ pub struct Head {
     pub corp_blocked: bool = false
     /// The redirect chain crossed origins, even if the final URL came back.
     pub cors: bool = false
+    /// The jar took cookies from this exchange, though a script's answer doesn't show them.
+    pub cookies: bool = false
 }
 
 pub enum Cmd {
@@ -194,8 +200,10 @@ pub enum Cmd {
     ReadFile { id: ReqId, path: str, sample: Option<FileSample> = .None }
     /// A file for an `<input>`, or all that is in a folder. Answered with `Event.Uploads`.
     ReadUpload { id: ReqId, path: str }
-    /// Every font file on the system. Answered with `Event.Fonts`.
+    /// Installed fonts and the last published index, returned in one Fonts event.
     ListFonts(ReqId)
+    /// The page finished indexing (or gave up). Any save is queued first.
+    FinishFonts(ReqId)
     /// Revalidate a worker's last scan. A miss requires a new ListFonts.
     CheckFonts { id: ReqId, files: Vec<FontFile>, watch: Vec<FontFile> }
     /// A small file the engine keeps between runs, by name (`fonts.idx`), in the user's cache directory.
@@ -231,10 +239,11 @@ pub enum Event {
     /// The end of a response. `bytes` is the whole body unless it was streamed. Already decompressed.
     Done { id: ReqId, bytes: Vec<u8> }
     /// `sent` is for inspectors: the headers of a request that got no response.
-    Failed { id: ReqId, kind: ErrorKind, message: str, sent: Vec<Header> = [] }
+    /// `cookies`: the jar took cookies from an answer before the request failed.
+    Failed { id: ReqId, kind: ErrorKind, message: str, sent: Vec<Header> = [], cookies: bool = false }
     Cookies { id: ReqId, text: str }
     CookieList { id: ReqId, cookies: Vec<Cookie> }
-    Fonts { id: ReqId, files: Vec<FontFile>, watch: Vec<FontFile> = [], hit: bool = false }
+    Fonts { id: ReqId, files: Vec<FontFile>, watch: Vec<FontFile> = [], hit: bool = false, index: Vec<u8> = [] }
     /// Response body bytes on the wire, before decompression and including
     /// HTTP/1 chunk framing. Inspector-only, sent just before Done.
     EncodedSize { id: ReqId, bytes: u64 }

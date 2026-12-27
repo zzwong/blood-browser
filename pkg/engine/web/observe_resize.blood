@@ -63,7 +63,7 @@ priv fn measure(h: Host, n: base.NodeId) -> Measured {
     Measured {
         rect: base.Rect {
             x: x.padding.l, y: x.padding.t
-            w: std.f32.max(x.w - x.border.l - x.border.r - x.padding.l - x.padding.r, 0.0)
+            w: std.f32.max(x.w - x.border.l - x.border.r - x.gutter_l - x.gutter_r - x.padding.l - x.padding.r, 0.0)
             h: std.f32.max(x.h - x.border.t - x.border.b - x.padding.t - x.padding.b, 0.0)
         }
         border: base.Size { w: x.w, h: x.h }, vertical

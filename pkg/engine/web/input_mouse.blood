@@ -112,18 +112,27 @@ priv fn pointer_target(mut rt: js.Runtime, node: base.NodeId, pt: base.Point, mo
 }
 
 /// Whether the pointer events let mouse events come, and those the press do what it does.
-priv fn input_down(mut rt: js.Runtime, node: base.NodeId, count: i32) -> (bool, bool) {
+priv fn input_down(mut rt: js.Runtime, node: base.NodeId, count: i32) -> (bool, bool, bool) {
     rt.host.events.input.down = true
     html_flag(mut rt.host.doc, node, dom.F_ACTIVE, true)
     let compat = mouse_notify(mut rt, node, "pointerdown", 0, base.NO_NODE)
     let go = compat && mouse_notify(mut rt, node, "mousedown", count, base.NO_NODE)
-    if go {
+    let preserve_selection = if go {
+        let field = if is_field(rt.host.doc, node) { field_ix(mut rt.host, node) } else { 0 }
+        let selection = if is_field(rt.host.doc, node) { rt.host.html_api.data[field].selection_moves } else { 0 }
         focus_mouse(mut rt, node)
-        mouse_caret(mut rt, node, count)
-    }
+        // Focusing runs user focus handlers synchronously.  A handler may set a
+        // text-control selection (for example with select()); the first click
+        // must not immediately replace that deliberate selection with a caret.
+        let unchanged = !is_field(rt.host.doc, node) || rt.host.html_api.data[field].selection_moves == selection
+        if input_focused(rt.host) == node && unchanged {
+            mouse_caret(mut rt, node, count)
+        }
+        !unchanged
+    } else { false }
     let cap = rt.host.events.input.captured
     if cap.is_some() { let _ = mouse_notify(mut rt, cap, "gotpointercapture", 0, base.NO_NODE) }
-    (compat, go)
+    (compat, go, preserve_selection)
 }
 
 priv fn input_up(mut rt: js.Runtime, pressed: base.NodeId, node: base.NodeId, count: i32, compat: bool) {
@@ -139,7 +148,7 @@ priv fn input_up(mut rt: js.Runtime, pressed: base.NodeId, node: base.NodeId, co
 
 priv fn input_click(mut rt: js.Runtime, node: base.NodeId, count: i32) {
     if rt.host.doc.has_attr(node, base.atom.DISABLED) { return }
-    let (compat, _) = input_down(mut rt, node, count)
+    let (compat, _, _) = input_down(mut rt, node, count)
     input_up(mut rt, node, node, count, compat)
     if !connected(rt.host.doc, node) { return }
     let _ = mouse_notify(mut rt, node, "click", count, base.NO_NODE)
@@ -148,7 +157,7 @@ priv fn input_click(mut rt: js.Runtime, node: base.NodeId, count: i32) {
 
 priv fn input_drag(mut rt: js.Runtime, n: base.NodeId, pt: base.Point, to: base.Point) {
     input_move(mut rt, n, pt)
-    let (compat, _) = input_down(mut rt, n, 1)
+    let (compat, _, _) = input_down(mut rt, n, 1)
     let store = DataTransfer_new(mut rt)
     let _ = wrap_data_transfer(mut rt, store)
     let items = DataTransfer_items(rt, store)

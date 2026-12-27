@@ -317,10 +317,12 @@ pub fn Pool.on_event(mut p: Pool, mut poller: std.sys.Poller, ev: std.sys.PollEv
         p.workers[slot].idle_since = std.perf.now_ns()
         return
     }
+    // An idle worker still has the ticket of the job it answered. Bytes it sends now are nobody's result.
+    if !(p.workers[slot].state is .Busy) { p.end_worker(mut poller, slot); return }
     if size > p.config.max_output + 16_777_216 { p.finish(mut poller, slot, .TooLarge); return }
     let received = p.workers[slot].rx.len()+p.workers[slot].relay.transferred
     if received < 4 + size { return }
-    if !(p.workers[slot].state is .Busy) || received > 4 + size { p.finish(mut poller, slot, .Crashed("it broke the protocol")); return }
+    if received > 4 + size { p.finish(mut poller, slot, .Crashed("it broke the protocol")); return }
     // Re-check at completion: a whole short job may fit between two samples.
     if std.perf.now_ns() >= p.workers[slot].deadline {
         p.stats.timed_out += 1

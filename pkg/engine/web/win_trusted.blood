@@ -38,12 +38,12 @@ pub fn TrustedTypePolicyFactory_get_attribute_type(tag: str, attribute: str, ele
     let t = lower(tag)
     let a = lower(attribute)
     let ns = attr_ns ?? ""
+    if a.starts_with("on") {
+        let known = (element_ns ?? "") is "" | "http://www.w3.org/1999/xhtml" | "http://www.w3.org/2000/svg" | "http://www.w3.org/1998/Math/MathML"
+        return if ns == "" && known && handler_attribute(a[2..]) { .Some("TrustedScript") } else { .None }
+    }
     if element_ns is .Some(x) { if x.ends_with("/svg") { return if t == "script" && a == "href" { .Some("TrustedScriptURL") } else { .None } } }
     if ns != "" { return .None }
-    if a.starts_with("on") {
-        for h in HANDLERS { if h.event == a[2..] { return .Some("TrustedScript") } }
-        return .None
-    }
     match "$t.$a" {
         "iframe.srcdoc" => .Some("TrustedHTML")
         "script.src" | "embed.src" | "object.data" | "object.codebase" => .Some("TrustedScriptURL")

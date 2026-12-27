@@ -97,6 +97,7 @@ export async function serve() {
       case '/headers': return send(200, 'html', page('Headers', `<pre id="h">${JSON.stringify(req.headers).replace(/</g, '&lt;')}</pre>`));
       case '/redirect': return send(302, 'txt', '', { location: '/second' });
       case '/redirect2': return send(301, 'txt', '', { location: '/redirect' });
+      case '/set-cookie-redirect': return send(302, 'txt', '', { location: '/second', 'set-cookie': 'moved=1; Path=/' });
       case '/set-cookie': return send(200, 'html', page('Cookies', 'set'), { 'set-cookie': ['a=1; Path=/', 'secret=s; Path=/; HttpOnly'] });
       case '/missing': return send(404, 'html', page('Missing', '<h1>Not found</h1>'));
       case '/error': return send(500, 'html', page('Error', 'broken'));
@@ -108,6 +109,8 @@ export async function serve() {
       case '/cached': return send(200, 'txt', 'cached', { 'cache-control': 'max-age=3600' });
       case '/chunks': res.writeHead(200, { 'content-type': 'text/plain' }); res.write('abc'); setTimeout(() => res.end('def'), 180); return;
       case '/slow': await new Promise(r => setTimeout(r, Number(u.searchParams.get('ms') ?? 400))); return send(200, 'html', page('Slow', 'slow'));
+      case '/timing-frame': return send(200, 'html', page('Timing frame', 'frame'));
+      case '/timing-parent': return send(200, 'html', page('Timing parent', '<iframe id=child src="/timing-frame"></iframe>'));
       case '/download-name': return send(200, 'txt', 'name', { 'content-disposition': "attachment; filename=default.txt; filename*=UTF-8''h%C3%A9llo.txt" });
       case '/download-slow': res.writeHead(200, { 'content-disposition':'attachment; filename=big.txt', 'content-type':'text/plain', 'content-length':'6' }); res.write('abc'); setTimeout(() => res.end('def'), 1800); return;
       case '/file.bin': return send(200, 'application/octet-stream', Buffer.from([0, 1, 2, 250, 251]), { 'content-disposition': 'attachment; filename="data.bin"' });

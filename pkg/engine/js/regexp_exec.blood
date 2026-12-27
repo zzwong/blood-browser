@@ -148,6 +148,16 @@ priv fn fill(r: Regex, s: Scratch, mut caps: Vec<i64>) {
     }
 }
 
+/// Skip impossible sticky starts up to the caller's next poll. Only use
+/// single-unit filters: a longer prefix could straddle the boundary.
+pub fn Regex.skip_misses<T: Unit>(r: Regex, xs: [T], from: u64, to: u64) -> u64 {
+    match r.seek {
+        .Unit => T.find(xs, from, to, r.seek_from),
+        .Class => T.run(r, r.seek_class, xs, from, to),
+        _ => from,
+    }
+}
+
 /// The next position a match could start at, or one past the end of the input for none.
 @overflow(wrap)
 priv fn candidate<T: Unit>(r: Regex, xs: [T], from: u64, points: bool) -> u64 {

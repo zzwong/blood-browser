@@ -145,8 +145,11 @@ pub fn run_frame(mut rt: js.Runtime, handles: [u32], stamp: f64) {
     media_events(mut rt)
     motion_step(mut rt, stamp)
     let called = now()
+    // Frame mechanics use the scheduler timestamp; callbacks receive the
+    // document performance timestamp exactly once at the JS boundary.
+    let callback_stamp = document_clock(rt.host, stamp)
     for handle in handles {
-        timer_call(mut rt, .Animation, handle, stamp) catch { js.Throw { v } => report_event_error(mut rt, v) }
+        timer_call(mut rt, .Animation, handle, callback_stamp) catch { js.Throw { v } => report_event_error(mut rt, v) }
         settle(mut rt)
     }
     let calls = now() - called

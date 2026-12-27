@@ -190,13 +190,13 @@ priv fn class_flags(doc: dom.Document) -> Vec<ClassFlag> {
 }
 
 @inline
-priv fn flags_of(doc: dom.Document, n: base.NodeId, known: [ClassFlag]) -> u8 {
+priv fn flags_of(doc: dom.Document, n: base.NodeId, known: [ClassFlag], ignore_mathjax: bool = false) -> u8 {
     if known.len() == 0 { return 0 }
     let cs: [base.Atom] = doc.nodes[n.ix].classes
     let f: u8 = 0
     for i in 0..cs.len() {
         for j in 0..known.len() {
-            if known[j].atom == cs[i] { f |= known[j].flag }
+            if known[j].atom == cs[i] && !(ignore_mathjax && doc.atoms.text(cs[i]) == "MathJax") { f |= known[j].flag }
         }
     }
     f
@@ -318,7 +318,9 @@ priv fn shows(doc: dom.Document, styles: Option<view css.Styles>, n: base.NodeId
             return .Mark
         }
     }
-    if flags_of(doc, n, known) & (CF_HIDDEN | CF_ICON) != 0 { return .No }
+    // MathJax 3 has this class on the container that holds the formula itself.
+    // Ignore only that token there; other hidden/icon tokens still hide the container.
+    if flags_of(doc, n, known, tag is .Mjx) & (CF_ICON | CF_HIDDEN) != 0 { return .No }
     if styles is .Some(st) && n.ix.to_u64() < st.of_node.len() {
         let ix = st.of_node[n.ix]
         if ix == css.NO_STYLE {

@@ -676,6 +676,10 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                     if rt.sites[c].slot >= ACCESS_SLOT { NIL } else if op == GET { rt.sites[c].holder } else { 0 }
                 } else { cached_slot(mut rt, c, o, op == GET) }
                 if slot == NIL {
+                    if op == GET && rt.sites[c].key == js.sym.LENGTH {
+                        let n = typed_length_quick(rt, c, o)
+                        if !n.is_empty() { rt.stack[dst] = n; continue }
+                    }
                     rt.frames[fi].pc = pc
                     let v = accessor_hit(mut rt, c, o, rt.stack[dst], op == GET, rt.funcs[frame.func].strict)?
                     if op == GET { rt.stack[dst] = v }

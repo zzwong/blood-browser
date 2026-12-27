@@ -66,13 +66,50 @@ priv fn cv_read(bytes: [u8], i: u64, half: bool) -> f32 {
     std.f16.from_bits(b).to_f32()
 }
 
+/// Premultiplied bytes to straight ones, rounded like the general rules.
+@overflow(wrap)
+priv fn cv_straight_row(mut out: [u8], px: [u8]) {
+    let _ = std.slice.copy_bytes(mut out, px)
+    let n = out.len()
+    let i: u64 = 0
+    while i + 4 <= n {
+        if i + 32 <= n {
+            let v = std.simd.u8x32.load(out, i)
+            if (v == 255u8).bitmask() & 0x88888888 == 0x88888888 || (v == 0u8).bitmask() == 0xFFFFFFFF { i += 32; continue }
+        }
+        let a = out[i + 3].to_u32()
+        if a == 0 { for k in 0u64..3 { out[i + k] = 0 } }
+        else if a != 255 {
+            for k in 0u64..3 { out[i + k] = std.num.min((out[i + k].to_u32() * 255 + a / 2) / a, 255u32).to_u8() }
+        }
+        i += 4
+    }
+}
+
+/// Straight bytes to premultiplied ones. The alpha of an opaque canvas stays 255.
+@overflow(wrap)
+priv fn cv_premultiplied_row(mut out: [u8], bytes: [u8], opaque: bool) {
+    let _ = std.slice.copy_bytes(mut out, bytes)
+    if !opaque { paint.premultiply(mut out); return }
+    let i: u64 = 3
+    while i < out.len() { out[i] = 255; i += 4 }
+}
+
 priv fn cv_readback(surface: raster.Canvas, x: i64, y: i64, w: u32, h: u32, mut bytes: [u8], half: bool, from: PredefinedColorSpace, to: PredefinedColorSpace) {
     let b: view raster.Bitmap = surface.pixels()
     let fp: view Vec<f16> = surface.half_pixels()
     let left = std.num.max(0i64, -x)
     let right = std.num.min(w.to_i64(), b.w.to_i64() - x)
     if right <= left { return }
+    let direct = fp.is_empty() && !half && from == to
     for j in std.num.max(0i64, -y)..std.num.min(h.to_i64(), b.h.to_i64() - y) {
+        if direct {
+            let at = ((j + y) * b.w.to_i64() + x + left).to_u64() * 4
+            let dst = (j * w.to_i64() + left).to_u64() * 4
+            let n = (right - left).to_u64() * 4
+            cv_straight_row(mut bytes[dst..dst + n], b.px[at..at + n])
+            continue
+        }
         for i in left..right {
             let at = ((j + y) * b.w.to_i64() + x + i).to_u64() * 4
             let dst = (j * w.to_i64() + i).to_u64() * 4
@@ -123,7 +160,15 @@ priv fn cv_upload(mut b: raster.Canvas, opaque: bool, bytes: [u8], half: bool, f
     if x0 >= x1 || y0 >= y1 { return }
     let stride = b.w.to_i64()
     b.edit_channels { mut px, mut fp =>
+        let direct = fp.is_empty() && !half && from == to
         for j in y0..y1 {
+            if direct {
+                let at = (j * w + x0).to_u64() * 4
+                let dst = ((dy + j) * stride + dx + x0).to_u64() * 4
+                let n = (x1 - x0).to_u64() * 4
+                cv_premultiplied_row(mut px[dst..dst + n], bytes[at..at + n], opaque)
+                continue
+            }
             for i in x0..x1 {
                 let at = (j * w + i).to_u64() * 4
                 let dst = ((dy + j) * stride + dx + i).to_u64() * 4

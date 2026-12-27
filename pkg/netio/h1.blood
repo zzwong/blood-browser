@@ -216,9 +216,14 @@ pub fn Chunks.feed(mut c: Chunks, b: [u8], mut out: Vec<u8>) -> u64 fails { BadH
                 i += 1
             }
             .Ext => {
-                if x == '\n' { c.at = if c.left == 0 { .Trailer } else { .Data } }
-                c.trailer += 1
-                if c.trailer > 65_536 { fail BadHead { why: "chunk extensions are too long" } }
+                // The limit is for one chunk's line. A body may have any number of chunks.
+                if x == '\n' {
+                    c.at = if c.left == 0 { .Trailer } else { .Data }
+                    c.trailer = 0
+                } else {
+                    c.trailer += 1
+                    if c.trailer > 65_536 { fail BadHead { why: "chunk extensions are too long" } }
+                }
                 i += 1
             }
             .Data => {

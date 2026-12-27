@@ -60,6 +60,17 @@ priv fn timing_request(h: Host, req: net.Request) -> ResourceClock {
     }
     ResourceClock { initiator: kind, url: strip_fragment(req.url), start: elapsed_ms(h) }
 }
+/// Install a control-navigation clock after its replacement document exists.
+/// `start_ns` was sampled when the request was created, before the old realm left.
+pub fn Host.timing_control_navigation(mut h: Host, id: u64, req: net.Request, start_ns: u64) {
+    let clock = timing_request(h, req)
+    if !clock.initiator.is_empty() {
+        h.platform.realm.epoch = start_ns
+        clock.start = 0.0
+    }
+    timing_start(mut h, id, move clock)
+}
+
 priv fn timing_start(mut h: Host, id: u64, move clock: ResourceClock) {
     if clock.initiator.is_empty() { return }
     if clock.initiator == "navigation" { h.platform.realm.timing.nav = clock.clone() }

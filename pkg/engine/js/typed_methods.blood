@@ -52,7 +52,7 @@ priv fn typed_method(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw }
         }
         let count = if typed { typed_length(rt, src) } else { rt.length_of(src)? }
         if off + count > available { fail rt.range_error("Source too large") }
-        if typed && copy_elements(mut rt, v, off, src, 0, count) { return UNDEFINED }
+        if typed && copy_elements(mut rt, v, off, src, 0, count, true) { return UNDEFINED }
         let temp: Vec<Value> = []
         let overlap = typed && shared_owner(rt, rt.hidden(src, 0)) == shared_owner(rt, rt.hidden(v, 0))
         if overlap {
@@ -151,6 +151,21 @@ priv fn typed_method(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw }
     if start < 0.0 { start += len.to_f64() }
     if id == 97 && start < 0.0 { return miss }
     let i = if id == 97 { std.num.min(len - 1, start.to_u64()) } else { start.to_u64() }
+    // Converting fromIndex can resize or detach the buffer. Search only the original
+    // range, and leave a shortened view to the per-element rules below.
+    if width == 1 && x.is_number() && i < len && view_span(rt, v) is .Some(span) && span.bytes >= len {
+        let byte = x.as_num().to_i32().to_u8()
+        let value = if kind == 0 { byte.to_i8().to_i32() } else { byte.to_i32() }
+        if value.to_f64() != x.as_num() { return miss }
+        let bytes = rt.buffers[span.index].view_range(span.off, span.off + len)
+        if id == 97 {
+            if std.bytes.rfind_byte(bytes[..i + 1], byte) is .Some(at) { return Value.uint(at) }
+            return miss
+        }
+        let at = std.bytes.find_byte(bytes, i, len, byte)
+        if id == 95 { return Value.bool(at < len) }
+        return if at < len { Value.uint(at) } else { miss }
+    }
     while i < len {
         let val = typed_read(mut rt, v, i)
         if id == 95 && rt.same_value_zero(val, x) { return TRUE }

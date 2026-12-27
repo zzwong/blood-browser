@@ -14,7 +14,23 @@ test "Chrome's command line is understood, and unknown flags are let through" {
     assert far.host == "0.0.0.0" && far.token == "s3cret" && far.private_clients && !far.page.files && !far.page.private_networks
     assert cdp_config(["serve", "--cdp", "--host=::1"], "")?.host == "::1" && !cdp_config(["serve", "--cdp", "--shared"], "")?.private_clients
     assert cdp_config(["serve", "--cdp"], "from-env")?.token == "from-env" && (try cdp_config(["serve", "--cdp", "--prot=1"], "")).is_err()
+    assert cdp_config(["--proxy-server=direct://"], "")?.page.proxy == ""
+    assert cdp_config(["--proxy-server='direct://'"], "")?.page.proxy == ""
+    assert cdp_config(["--proxy-server=http=a.test:80;https=direct://"], "")?.page.proxy == "http=a.test:80;https=direct://"
+    assert cdp_config(["--proxy-server=http://a.test", "--no-proxy-server"], "")?.page.proxy == ""
+    assert cdp_config(["--proxy-server=bogus://x", "--no-proxy-server"], "")?.page.proxy == ""
+    assert cdp_config(["--no-proxy-server", "--proxy-server=bogus://x"], "")?.page.proxy == ""
+    assert (try cdp_config(["--proxy-server=bogus://x"], "")).is_err()
     assert wants_cdp(["serve", "--cdp"]) && wants_cdp(["--remote-debugging-pipe"]) && !wants_cdp(["serve"]) && !wants_cdp(["screenshot", "http://x/"])
+}
+
+test "proxy auth uses the route selected for the challenged request" {
+    let config = CdpPageConfig { proxy: "http=direct://;https=https://proxy.example:8443" }
+    let proxy = proxy_for_prompt(config, "https://target.example/path") ?? fail CdpError { code: 0, message: "missing HTTPS proxy" }
+    assert proxy.scheme == "https" && proxy.host == "proxy.example" && proxy.port == 8443
+    assert proxy_for_prompt(config, "http://target.example/path").is_none()
+    let uppercase = proxy_for_prompt(config, "HTTPS://target.example/path") ?? fail CdpError { code: 0, message: "missing uppercase HTTPS proxy" }
+    assert uppercase.scheme == "https" && uppercase.host == "proxy.example"
 }
 
 test "frames between the processes survive arriving in pieces" {

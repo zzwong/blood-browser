@@ -87,7 +87,7 @@ Arrows point at what a package may use. Lower ones never know about higher ones.
 | `fonts` | sfnt, CFF, WOFF, WOFF2, matching, shaping, bidi, line breaks, outlines | `raster` |
 | `layout` | Boxes, lines and their geometry | `css`, `dom`, `fonts` |
 | `paint` | Stacking, backgrounds, borders, text, images, inline SVG | `layout`, `raster`, `image` |
-| `net` | Messages and the page handle | `base` |
+| `net` | Messages, the page handle, public suffixes and address policy | `base` |
 | `netio` | The I/O thread | `net`, `base`, `http`, `tls`, `tls12`, `brotli` |
 | `engine` | `js` (the language) and `web` (platform APIs, event loop, pages) | all of the above except `netio` |
 | `extract` | Markdown, text, links, metadata, structured extraction | `dom`, `css`, `layout` |

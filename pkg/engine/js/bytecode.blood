@@ -145,7 +145,8 @@ priv fn fill_site(mut rt: Runtime, site: u32, o: Value) {
     let shape = rt.shape_of(o.ix())
     let pos = rt.find_prop(shape, key)
     if pos == NIL {
-        if key != js.sym.LENGTH && key != js.sym.NAME && key != js.sym.PROTOTYPE { cache_inherited(mut rt, site, shape, key) }
+        let typed = key == js.sym.LENGTH && rt.kind_of(o.ix()) == CLASS_TYPED_ARRAY
+        if typed || (key != js.sym.LENGTH && key != js.sym.NAME && key != js.sym.PROTOTYPE) { cache_inherited(mut rt, site, shape, key) }
         return
     }
     let prop = rt.prop_at(shape, pos)
@@ -250,6 +251,8 @@ priv fn cache_inherited(mut rt: Runtime, site: u32, shape: u32, key: Key) {
         }
         let class = rt.kind_of(at)
         if class == CLASS_STATE || (class != CLASS_ARRAY && is_exotic(class)) { return }
+        // Arrays and functions have a length that their shape doesn't show.
+        if key == js.sym.LENGTH && class != CLASS_OBJECT { return }
         let s = rt.shape_of(at)
         let pos = rt.find_prop(s, key)
         rt.heap[at] |= HF_WATCHED

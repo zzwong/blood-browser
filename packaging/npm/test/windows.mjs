@@ -63,6 +63,12 @@ try {
     assert.equal(r.status, 7, r.stderr);
     assert.equal(r.stdout.trim(), 'a & b');
     assert.equal(r.stderr, '');
+
+    // What Windows reports when the program meets an instruction the processor doesn't have.
+    const illegal = spawnSync(process.execPath, [launcher, '-e', 'console.log("out"); process.exit(0xC000001D)'], { encoding: 'utf8' });
+    assert.equal(illegal.status, 0xC000001D);
+    assert.equal(illegal.stdout, 'out\n');
+    assert.match(illegal.stderr, /^blood-browser: the program stopped on an illegal instruction\. .*x86-64-v3.*\n$/);
   }
 } finally {
   fs.rmSync(dir, { recursive: true, force: true });

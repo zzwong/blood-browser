@@ -33,6 +33,8 @@ pub struct Lookup {
     /// FORMERR asks for one plain-DNS retry of the just-sent server.
     priv retry_plain: bool = false
     priv sent_plain: bool = false
+    /// The questions went out over TCP, after an answer too large for UDP.
+    priv stream: bool = false
     pub deadline_ns: u64 = 0
 }
 
@@ -170,6 +172,7 @@ pub fn Lookup.ask(mut l: Lookup, d: Dns, now_ns: u64) -> Option<(std.sys.SocketA
     let plain = l.retry_plain
     l.retry_plain = false
     l.sent_plain = plain
+    l.stream = false
     if l.names.is_empty() || d.servers.is_empty() || (!plain && l.tries >= d.servers.len() * 2) { return .None }
     l.got = [false, false]
     l.missing = false
@@ -214,9 +217,24 @@ priv fn dns_query(name: str, id: u16, kind: u16, edns: bool) -> Vec<u8> {
 }
 
 @derive(Copy, Eq, Show)
-pub enum LookupState { Waiting, Done, NextTry }
+pub enum LookupState { Waiting, Done, NextTry, AskStream }
 
-/// Take one datagram. `Done` once both families answered.
+/// Both questions again for the server just asked, framed for TCP (RFC 7766).
+pub fn Lookup.ask_stream(mut l: Lookup, d: Dns, now_ns: u64) -> Option<(std.sys.SocketAddr, std.bytes.Bytes)> {
+    if l.names.is_empty() || d.servers.is_empty() || l.server == 0 { return .None }
+    l.stream = true
+    l.deadline_ns = now_ns + DNS_TRY_NS
+    let name = l.names[l.names.len() - 1].clone()
+    let out = std.bytes.Bytes.new()
+    for i in 0..2 {
+        let q = dns_query(name, l.ids[i], if i == 0 { 1 } else { 28 }, !l.sent_plain)
+        out.push_u16_be(q.len().to_u16())
+        out.push_bytes(q)
+    }
+    .Some((d.servers[(l.server - 1) % d.servers.len()], move out))
+}
+
+/// Take one message. `Done` once both families answered.
 pub fn Lookup.take(mut l: Lookup, m: [u8], now_ns: u64) -> LookupState {
     if m.len() < 12 { return .Waiting }
     let id = std.bytes.load_u16_be(m, 0)
@@ -236,6 +254,8 @@ pub fn Lookup.take(mut l: Lookup, m: [u8], now_ns: u64) -> LookupState {
         l.failed = true
     } else {
         dns_answers(mut l, m)
+        // TC: the answer didn't fit. An address that did is enough; with none, the server has to be asked over TCP.
+        if (flags & 0x0200) != 0 && !l.stream && l.addrs.is_empty() { return .AskStream }
         l.got[which] = true
     }
     if l.got[0] && l.got[1] {

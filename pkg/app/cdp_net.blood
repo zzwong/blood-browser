@@ -156,7 +156,7 @@ priv fn response_json(h: net.Head, size: u64, started: f64) -> str {
     let detail = ""
     if secure && h.wire is .Some(w) && !w.peer.is_empty() {
         let cert: view net.PeerInfo = w.peer[0]
-        detail = ",\"securityDetails\":{\"protocol\":${q(cert.protocol)},\"keyExchange\":\"\",\"keyExchangeGroup\":${q(cert.group)},\"cipher\":${q(cert.cipher)},\"certificateId\":0,\"subjectName\":${q(cert.subject)},\"sanList\":[],\"issuer\":${q(cert.issuer)},\"validFrom\":${cert.start},\"validTo\":${cert.end},\"signedCertificateTimestampList\":[],\"certificateTransparencyCompliance\":\"unknown\",\"encryptedClientHello\":false}"
+        detail = ",\"securityDetails\":{\"protocol\":${q(cert.protocol)},\"keyExchange\":\"\",\"keyExchangeGroup\":${q(cert.group)},\"cipher\":${q(cert.cipher)},\"certificateId\":0,\"subjectName\":${q(cert.subject)},\"sanList\":${std.json.encode<Vec<str>>(cert.san)},\"issuer\":${q(cert.issuer)},\"validFrom\":${cert.start},\"validTo\":${cert.end},\"signedCertificateTimestampList\":[],\"certificateTransparencyCompliance\":\"unknown\",\"encryptedClientHello\":false}"
     }
     "{\"url\":${q(h.url)},\"status\":${h.status},\"statusText\":${q(h.status_text)},\"headers\":$fields,\"mimeType\":${q(mime)},\"charset\":${q(web.charset_of(kind))},\"connectionReused\":false,\"connectionId\":0,$peer\"fromDiskCache\":${h.protocol == "cache"},\"fromServiceWorker\":${h.protocol == "serviceworker"},\"fromPrefetchCache\":false,\"encodedDataLength\":$size,\"protocol\":${q(h.protocol)},\"securityState\":\"${if secure { "secure" } else { "neutral" }}\"$detail$timing}"
 }
@@ -227,14 +227,17 @@ priv fn net_notes(mut c: Cdp, mut p: web.Page) {
     let notes = take_notes(c, mut p)
     for note in move notes {
         match move note {
-            .Hop { id, head } => record_redirect(mut c, id, head)
+            .Hop { id, head } => {
+                if head.cookies { p.host.tools.cookies_dirty = true }
+                record_redirect(mut c, id, head)
+            }
             .ProxyPrompt { id, challenge } => proxy_prompt(mut c, mut p, id, challenge)
             .Pause(id) => response_pause(mut c, mut p, id)
             .Buffered(id) => answer_reads(mut c, p, id.raw)
             .Start { id, req, held, at } => request_started(mut c, mut p, id, req, held, at)
             .Head { id, head, at } => {
                 if head.status >= 400 { c.damaged = true }
-                if web.header(head, "set-cookie") != "" { p.host.tools.cookies_dirty = true }
+                if head.cookies || web.header(head, "set-cookie") != "" { p.host.tools.cookies_dirty = true }
                 if c.net.reqs.get_view(id.raw) is .Some(r) && r.req.probe is .Some(parent) {
                     p.host.io.send(.PreflightAnswer { parent, status: head.status, headers: head.headers.clone() })
                 }
@@ -281,7 +284,8 @@ priv fn net_notes(mut c: Cdp, mut p: web.Page) {
                 let _ = c.net.sockets.remove(id.raw)
                 c.emit(.Network, "Network.webSocketClosed", "{\"requestId\":\"${c.id[..6]}.${id.raw}\",\"timestamp\":${num(mono())}}")
             }
-            .Failed { id, kind, message, sent, .. } => {
+            .Failed { id, kind, message, sent, cookies, .. } => {
+                if cookies { p.host.tools.cookies_dirty = true }
                 if c.net.sockets.remove(id.raw).is_some() {
                     let name = "${c.id[..6]}.${id.raw}"
                     c.emit(.Network, "Network.webSocketFrameError", "{\"requestId\":\"$name\",\"timestamp\":${num(mono())},\"errorMessage\":${q(message)}}")

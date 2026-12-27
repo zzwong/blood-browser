@@ -379,10 +379,19 @@ priv fn net_config(job: Job) -> net.Config fails { web.LoadError } {
 /// One proxy for everything, or Chrome's list by scheme: `http=a:80;https=b:443;socks=c:1080`.
 /// Schemes without an entry use the socks one, or none.
 priv fn set_proxies(mut c: net.Config, text: str) fails { web.LoadError } {
-    if !text.contains("=") { c.proxy = .Some(parse_proxy(text)?); return }
+    // Clear stale state when a config is reused, and keep an explicit direct
+    // scheme distinct from a scheme that was omitted and may fall back to SOCKS.
+    c.proxy = .None
+    c.secure_proxy = .None
+    c.split_proxy = false
+    if !text.contains("=") {
+        let proxy = parse_proxy(text)?
+        c.proxy = proxy
+        return
+    }
     let rest: Option<net.Proxy> = .None
-    let plain: Option<net.Proxy> = .None
-    let secure: Option<net.Proxy> = .None
+    let plain: Option<Option<net.Proxy>> = .None
+    let secure: Option<Option<net.Proxy>> = .None
     for part in text.split(";") {
         if part.trim() == "" { continue }
         let cut = part.find("=") ?? fail web.LoadError { kind: .Net(.Proxy), message: "expected scheme=proxy" }
@@ -390,18 +399,20 @@ priv fn set_proxies(mut c: net.Config, text: str) fails { web.LoadError } {
         match part[..cut].trim() {
             "http" => plain = .Some(parse_proxy(address)?)
             "https" => secure = .Some(parse_proxy(address)?)
-            "socks" => rest = .Some(parse_proxy(if address.contains("://") { address } else { "socks5://$address" })?)
+            "socks" => rest = parse_proxy(if address.contains("://") { address } else { "socks5://$address" })?
             "ftp" => {}
             _ => fail web.LoadError { kind: .Net(.Proxy), message: "unknown proxy scheme" }
         }
     }
     c.split_proxy = true
-    c.proxy = if plain.is_some() { plain } else { rest.clone() }
-    c.secure_proxy = if secure.is_some() { secure } else { rest }
+    c.proxy = plain.unwrap_or(rest.clone())
+    c.secure_proxy = secure.unwrap_or(rest)
 }
 
-priv fn parse_proxy(text: str) -> net.Proxy fails { web.LoadError } {
-    let full = if text.contains("://") { base.own(text) } else { "http://$text" }
+priv fn parse_proxy(text: str) -> Option<net.Proxy> fails { web.LoadError } {
+    let clean = text.trim()
+    if clean == "direct://" { return .None }
+    let full = if clean.contains("://") { base.own(clean) } else { "http://$clean" }
     let bad = web.LoadError { kind: .Net(.Proxy), message: "not a proxy address" }
     let u = std.url.parse(full) catch { std.Malformed { .. } => fail bad }
     let port: u16 = match u.scheme {
@@ -417,5 +428,5 @@ priv fn parse_proxy(text: str) -> net.Proxy fails { web.LoadError } {
     if colon < u.userinfo.len() {
         std.url.decode_segment(u.userinfo[colon + 1..], mut password) catch { std.Malformed { .. } => fail bad }
     }
-    net.Proxy { scheme: u.scheme.clone(), host: u.host.clone(), port, user, password }
+    .Some(net.Proxy { scheme: u.scheme.clone(), host: u.host.clone(), port, user, password })
 }

@@ -320,9 +320,14 @@ priv fn edit_value(rt: js.Runtime, n: base.NodeId) -> str {
 priv fn edit_notify(mut rt: js.Runtime, n: base.NodeId, kind: str, data: Option<str>, before: bool) -> bool {
     let flags = EventInit { bubbles: true, composed: true, cancelable: before }
     let init = InputEventInit { base: UIEventInit { base: move flags, r#view: WINDOW }, input_type: base.own(kind), data: data.clone() }
+    if before { init.target_ranges = edit_target_ranges(mut rt, n, kind) }
+    let has_ranges = !init.target_ranges.is_empty()
     let h = InputEvent_new(mut rt, if before { "beforeinput" } else { "input" }, init)
     let target = node_target(rt.host.doc, n)
-    dispatch_event(mut rt, target, h, true)
+    let accepted = dispatch_event(mut rt, target, h, true)
+    // The snapshots can be retained, but the event exposes them only during dispatch.
+    if has_ranges { event_field(mut rt, h, "targetRanges", js.NULL) }
+    accepted
 }
 
 priv fn edit_set(mut h: Host, n: base.NodeId, anchor: u32, focus: u32) {
@@ -330,6 +335,7 @@ priv fn edit_set(mut h: Host, n: base.NodeId, anchor: u32, focus: u32) {
     h.html_api.data[i].start = std.num.min(anchor, focus)
     h.html_api.data[i].end = std.num.max(anchor, focus)
     h.html_api.data[i].direction = if focus < anchor { "backward" } else if focus == anchor { "none" } else { "forward" }
+    h.html_api.data[i].selection_moves += 1
 }
 
 priv fn edit_key(mut rt: js.Runtime, n: base.NodeId, k: KeyStroke) {

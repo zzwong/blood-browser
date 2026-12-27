@@ -25,6 +25,9 @@ priv fn select_range(mut rt: js.Runtime, n: base.NodeId, start: u32, end: u32, d
     rt.host.html_api.data[i].start = a
     rt.host.html_api.data[i].end = b
     rt.host.html_api.data[i].direction = move direction
+    // A successful explicit request matters to the pointer default even if it
+    // repeats the current range; only the event depends on a visible change.
+    rt.host.html_api.data[i].selection_moves += 1
     if changed {
         let target = node_target(rt.host.doc, n)
         let _ = fire_event(mut rt, target, "select", true, false, false)

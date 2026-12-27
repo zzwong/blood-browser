@@ -108,3 +108,40 @@ test "a debugger sourceURL cannot relocate static or dynamic imports" {
     verify_module("import {n} from './a.js';globalThis.out=n\n//# sourceURL=/local/path.js","1")?
     verify_module("globalThis.out=(await import('./a.js')).n\n//# sourceURL=https://other.test/x.js","1")?
 }
+
+test "module evaluation preserves heap limit termination errors" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    rt.collect()
+    rt.set_heap_limit(rt.live_bytes + 8_000_000)
+    rt.set_deadline(std.perf.now_ns() + 5_000_000_000)
+    let src = "const keep = []; for (let i = 0; i < 128; i++) keep.push(new Array(16384).fill(i))"
+    let .Err(e) = try rt.run_module(src, "https://example.org/oom.js") else { assert false; return }
+    let text = rt.format_uncaught(e.v)
+    assert rt.terminated
+    assert text.contains("JavaScript heap limit exceeded")
+    assert !text.contains("Script execution timed out")
+}
+
+test "dependency module heap limit errors are not masked as timeouts" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    rt.collect()
+    rt.set_heap_limit(rt.live_bytes + 8_000_000)
+    rt.set_deadline(std.perf.now_ns() + 5_000_000_000)
+    rt.add_module_source("https://example.org/oom-dep.js", "const keep = []; for (let i = 0; i < 128; i++) keep.push(new Array(16384).fill(i))")
+    let .Err(e) = try rt.run_module("import './oom-dep.js'", "https://example.org/entry.js") else { assert false; return }
+    let text = rt.format_uncaught(e.v)
+    assert rt.terminated
+    assert text.contains("JavaScript heap limit exceeded")
+    assert !text.contains("Script execution timed out")
+}
+
+test "normal thrown errors in modules still return rejected promises" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    let p = rt.run_module("throw new Error('boom')", "https://example.org/throw.js")?
+    assert !rt.terminated
+    assert rt.hidden(p, 0).bits == 2
+    assert rt.format_uncaught(rt.hidden(p, 1)).contains("boom")
+}

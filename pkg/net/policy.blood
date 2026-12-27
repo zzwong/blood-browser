@@ -100,6 +100,6 @@ pub fn bare_host(host: str) -> str from {} {
 
 /// Apply on every hop, before DNS, cache lookup, proxy or socket dial.
 /// Keep ports and protocols distinct (including WebSocket handshakes).
-priv fn origin_allowed(config:Config,url:std.url.Url) -> bool {
+pub fn origin_allowed(config:Config,url:std.url.Url) -> bool {
     config.allow_origins.is_empty() || config.allow_origins.contains(url.origin())
 }

@@ -62,7 +62,8 @@ priv fn rx_symbol(mut rt: Runtime, id: u32, o: Value, text: Value, arg: Value) -
     if id == 14 {
         let f = if rx_has(mut rt, flags, 'y') { flags } else { rt.concat(flags, rt.str_unit('y'))? }
         let splitter = rt.construct(ctor, [o, f])?
-        return rx_split(mut rt, splitter, text, unicode, rx_limit(mut rt, arg)?)?
+        let limit = rx_limit(mut rt, arg)?
+        return rx_split(mut rt, splitter, text, unicode, limit, ctor == rt.proto(F_REGEXP))?
     }
     if id == 10 && !global { return rx_exec(mut rt, o, text)? }
     if global { rt.set(o, js.sym.LAST_INDEX, Value.int(0))? }
@@ -140,7 +141,18 @@ priv fn rx_limit(mut rt: Runtime, v: Value) -> u32 fails { Throw } {
     if v.is_undefined() { std.u32.MAX } else { rt.to_uint32(v)? }
 }
 
-priv fn rx_split(mut rt: Runtime, o: Value, text: Value, unicode: bool, limit: u32) -> Value fails { Throw } {
+/// Only the intrinsic constructor gives us a private splitter. Check exec
+/// and the program ticket after limit coercion, which can change either.
+priv fn rx_split_slot(mut rt: Runtime, o: Value) -> u64 {
+    let proto = rt.proto(P_REGEXP).ix()
+    let own = rt.shapes[rt.shape_of(o.ix())]
+    if own.count == 1 && own.proto == proto && ordinary_get_own(mut rt, proto, js.sym.EXEC) is .Some(d) {
+        if d.flags & ACCESSOR == 0 && d.value == rt.proto(F_RX_EXEC) { return rx_cached_slot(rt, o) }
+    }
+    RX_KEPT
+}
+
+priv fn rx_split(mut rt: Runtime, o: Value, text: Value, unicode: bool, limit: u32, intrinsic: bool) -> Value fails { Throw } {
     let items: Vec<Value> = []
     if limit == 0 { return rt.new_array([]) }
     let c = rt.chars(text)
@@ -148,11 +160,22 @@ priv fn rx_split(mut rt: Runtime, o: Value, text: Value, unicode: bool, limit: u
         let m = rx_exec(mut rt, o, text)?
         return if m.is_null() { rt.new_array([text]) } else { rt.new_array([]) }
     }
+    // With surrogate pairs a step can consume two code units.
+    let slot = if intrinsic && !(unicode && c.wide) { rx_split_slot(mut rt, o) } else { RX_KEPT }
     let p: u32 = 0
     let q: u32 = 0
     let steps: u64 = 0
     while q < c.len {
         rx_poll(mut rt, steps)?
+        if slot != RX_KEPT {
+            let r: view js.regexp.Regex = rt.regexp_cache.programs[slot].program
+            let from = q.to_u64()
+            let to = std.num.min(c.len.to_u64(), from + 256 - (steps & 255))
+            let next = if c.wide { r.skip_misses(rt.units(c), from, to) } else { r.skip_misses(rt.narrow(c), from, to) }
+            steps += next - from
+            q = next.to_u32()
+            if next == to { continue }
+        }
         steps += 1
         rt.set(o, js.sym.LAST_INDEX, Value.uint(q.to_u64()))?
         let m = rx_exec(mut rt, o, text)?

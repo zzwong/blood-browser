@@ -42,6 +42,8 @@ priv struct Job {
     tainted: bool = false
     /// Cross-origin under CORS: the answer must allow it.
     cors: bool = false
+    /// An answer on the way stored cookies.
+    cookies: bool = false
     /// This exchange is the `OPTIONS` that asks for permission.
     preflight: bool = false
     /// Not a page's request: this fetches an issuer's certificate, and nobody hears of it.
@@ -86,10 +88,15 @@ priv struct Group {
     root_attempts: Vec<[u8; 32]> = []
 }
 
-priv struct DnsWait { look: Lookup, fd: Vec<std.os.Fd>, live: bool }
+/// `tx` holds what a TCP connection has still to send from `tx_at` on, and `rx` part of an answer.
+priv struct DnsWait { look: Lookup, fd: Vec<std.os.Fd>, live: bool, tx: std.bytes.Bytes, tx_at: u64 = 0, rx: std.bytes.Bytes }
 
 pub linear struct Io {
     config: net.Config
+    font_lock: Vec<std.os.Fd>
+    font_owner: u64 = 0
+    font_expiry: u64 = 0
+    font_waiters: Vec<(net.ReqId, u64)> = []
     parked: u64 = 0
     events: std.sync.Sink<net.Event>
     bell: Option<net.Bell>
@@ -250,6 +257,7 @@ priv fn io_open(config: net.Config, events: std.sync.Sink<net.Event>, boot: std.
         }
     }
     Io {
+        font_lock: Vec.new_linear<std.os.Fd>()
         config: config.clone(), events: events.share(), bell: .None, poller: move opened
         jobs: [], free_jobs: [], ids: Map.new()
         groups: [], group_of: std.SecureMap.with_key(sip), dirty: []
@@ -287,9 +295,10 @@ priv fn refuse_all(cmds: std.sync.Channel<net.Cmd>, events: std.sync.Sink<net.Ev
     }
 }
 
-pub fn Io.close(move io: Io) needs { std.sys.Net, std.sys.Poll, std.sys.Process } {
+pub fn Io.close(move io: Io) needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process } {
     for i in 0..io.conns.len_linear() { io.conn_shut(i.to_u32(), true) }
-    let Io { events, bell, poller, conns, lookups, root_checks, .. } = move io
+    let Io { events, bell, poller, conns, lookups, root_checks, font_lock, .. } = move io
+    Vec.drain_with(move font_lock, { move fd => std.sys.Fs.close_quiet(move fd) })
     Vec.drain_with(move root_checks, { move item => { let RootCheck { child, .. } = move item; child.abort() } })
     Vec.drain_with(move conns, { move c => c.discard() })
     Vec.drain_with(move lookups, { move l => { let DnsWait { fd, .. } = move l; Vec.drain_with(move fd, { move f => std.sys.Net.close_quiet(move f) }) } })
@@ -371,6 +380,14 @@ pub fn Io.emit(io: Io, move e: net.Event) {
 /// Everything whose time has come, and when to look next.
 priv fn Io.tick(mut io: Io) needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, std.sys.TlsRoots } {
     io.next = std.u64.MAX
+    if !io.font_lock.is_empty_linear() {
+        if io.now >= io.font_expiry { io.release_fonts() }
+        else { io.soon(io.font_expiry) }
+    }
+    if !io.font_waiters.is_empty() {
+        let waiting = std.mem.take(mut io.font_waiters)
+        for w in waiting { io.request_fonts(w.0, w.1) }
+    }
     for i in 0..io.jobs.len() {
         if io.jobs[i].phase is .Free { continue }
         if io.now >= io.jobs[i].end_ns { io.job_fail(i.to_u32(), .Timeout, "the request took too long"); continue }
@@ -384,6 +401,51 @@ priv fn Io.tick(mut io: Io) needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.s
     }
     for i in 0..io.conns.len_linear() { io.conn_tick(i.to_u32()) }
     for i in 0..io.lookups.len_linear() { io.dns_tick(i) }
+}
+
+priv fn Io.release_fonts(mut io: Io) needs { std.sys.Fs } {
+    if move (try io.font_lock.pop_linear()) is .Ok(fd) { std.sys.Fs.close_quiet(move fd) }
+    io.font_owner = 0
+}
+
+/// Contention is temporary. An unavailable cache should never delay a render.
+priv fn Io.try_font_lock(mut io: Io, id: ReqId) -> bool needs { std.sys.Fs } {
+    if !io.font_lock.is_empty_linear() { return false }
+    let _ = try std.sys.Fs.make_dir_all(io.config.profile_dir)
+    let path = std.path.join(io.config.profile_dir, ".fonts-index-lock")
+    let fd = std.sys.Fs.open(path, .ReadWriteCreateNoFollow) catch { _ => return true }
+    let st = std.sys.Fs.stat_fd(fd) catch { _ => { std.sys.Fs.close_quiet(move fd); return true } }
+    if !(st.kind is .File) { std.sys.Fs.close_quiet(move fd); return true }
+    match try std.sys.Fs.lock(fd, .ExclusiveNonBlocking) {
+        .Err(e) => { std.sys.Fs.close_quiet(move fd); return !(e.kind is .WouldBlock) }
+        .Ok(_) => {}
+    }
+    io.font_lock.push_linear(move fd)
+    io.font_owner = id.raw
+    // A discarded page might never finish its scan, even if the process lives on.
+    io.font_expiry = io.now + 5_000_000_000
+    io.soon(io.font_expiry)
+    true
+}
+
+/// Only a cold cache needs coordination. Retry on the poller, leaving network
+/// and file requests free to complete. Directory validation still runs on hits.
+priv fn Io.request_fonts(mut io: Io, id: ReqId, until: u64) needs { std.sys.Fs } {
+    let index = load_profile(io.config, FONT_CACHE)
+    if index.is_empty() && !io.config.profile_dir.is_empty() && io.now < until {
+        if !io.try_font_lock(id) {
+            io.font_waiters.push((id, until))
+            io.soon(std.num.min(until, io.now + 10_000_000))
+            return
+        }
+        // A competing writer may have published between the first read and lock.
+        index = load_profile(io.config, FONT_CACHE)
+        if !index.is_empty() && io.font_owner == id.raw { io.release_fonts() }
+    }
+    let w = Watch {}
+    let files = list_fonts(io.config, mut w)
+    if !w.valid { w.entries = [] }
+    io.emit(.Fonts { id, files: move files, watch: move w.entries, index: move index })
 }
 
 priv fn Io.command(mut io: Io, move c: net.Cmd)
@@ -436,11 +498,12 @@ priv fn Io.command(mut io: Io, move c: net.Cmd)
         }
         .LoadCache { id, name } => { let bytes = load_profile(io.config, name); io.emit(.Done { id, bytes: move bytes }) }
         .SaveCache { name, bytes } => save_profile(io.config, name, bytes)
-        .ListFonts(id) => {
-            let w = Watch {}
-            let files = list_fonts(io.config, mut w)
-            if !w.valid { w.entries = [] }
-            io.emit(.Fonts { id, files: move files, watch: move w.entries })
+        .ListFonts(id) => io.request_fonts(id, io.now + 2_000_000_000)
+        .FinishFonts(id) => {
+            if io.font_owner == id.raw { io.release_fonts() }
+            for i in 0..io.font_waiters.len() {
+                if io.font_waiters[i].0 == id { let _ = try io.font_waiters.remove(i); break }
+            }
         }
         .CheckFonts { id, files, watch } => {
             let hit = !watch.is_empty() && unchanged(watch) && unchanged(files)
@@ -496,7 +559,7 @@ pub fn Io.dns_ask(mut io: Io, host: str) needs { std.sys.Net, std.sys.Poll, std.
     let ids = io.dns_ids()
     let look = Lookup.new(io.dns, host, gen, ids)
     if slot == io.lookups.len_linear() {
-        io.lookups.push_linear(DnsWait { look: move look, fd: Vec.new_linear<std.os.Fd>(), live: true })
+        io.lookups.push_linear(DnsWait { look: move look, fd: Vec.new_linear<std.os.Fd>(), live: true, tx: std.bytes.Bytes.new(), rx: std.bytes.Bytes.new() })
     } else {
         io.lookups[slot].look = move look
         io.lookups[slot].live = true
@@ -556,6 +619,7 @@ priv fn Io.dns_done(mut io: Io, i: u64, addrs: Vec<std.sys.IpAddr>) needs { std.
 
 priv fn Io.dns_event(mut io: Io, i: u64, gen: u32) needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
     if i >= io.lookups.len_linear() || !io.lookups[i].live || io.lookups[i].look.gen != gen { return }
+    if io.lookups[i].look.stream { io.dns_stream_event(i); return }
     for _ in 0..32 {
         if io.lookups[i].fd.is_empty_linear() { return }
         io.net_in.clear()
@@ -565,6 +629,65 @@ priv fn Io.dns_event(mut io: Io, i: u64, gen: u32) needs { std.sys.Net, std.sys.
             .Waiting => io.soon(io.lookups[i].look.deadline_ns)
             .Done => { io.dns_finish(i); return }
             .NextTry => { io.dns_send(i); return }
+            .AskStream => { io.dns_stream(i); return }
+        }
+    }
+}
+
+/// Ask the same server over TCP. When that can't start, the next server is asked.
+priv fn Io.dns_stream(mut io: Io, i: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
+    io.dns_drop_socket(i)
+    let .Some((addr, tx)) = io.lookups[i].look.ask_stream(io.dns, io.now) else { io.dns_send(i); return }
+    io.lookups[i].tx = move tx
+    io.lookups[i].tx_at = 0
+    io.lookups[i].rx.clear()
+    let .Ok(start) = move (try std.sys.Net.connect_start(addr)) else { io.dns_send(i); return }
+    let connected = start is .Connected { .. }
+    let fd = match move start { .Connected { fd } => fd, .InProgress { fd } => fd }
+    let token = std.sys.Token { raw: TOKEN_DNS | (io.lookups[i].look.gen.to_u64() << 32) | i }
+    let interest = if connected { std.sys.Interest.of(.Readable).with(.Writable) } else { std.sys.Interest.of(.Writable) }
+    let ok = try std.sys.Poll.register_fd(mut io.poller, fd.borrow(), token, interest)
+    io.lookups[i].fd.push_linear(move fd)
+    if ok is .Err(_) { io.dns_send(i); return }
+    // connect_start may finish synchronously; do not wait for a new writable edge.
+    if connected { io.dns_stream_event(i); return }
+    io.soon(io.lookups[i].look.deadline_ns)
+}
+
+priv fn Io.dns_stream_event(mut io: Io, i: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
+    if io.lookups[i].fd.is_empty_linear() { return }
+    if io.lookups[i].tx_at < io.lookups[i].tx.len() {
+        if io.lookups[i].tx_at == 0 && (try std.sys.Net.connect_finish(io.lookups[i].fd[0])) is .Err(_) { io.dns_send(i); return }
+        match try write_packet(io.lookups[i].fd, io.lookups[i].tx, io.lookups[i].tx_at) {
+            .Ok(n) => io.lookups[i].tx_at += n
+            .Err(e) => { if !(e.kind is .WouldBlock) { io.dns_send(i) }; return }
+        }
+        if io.lookups[i].tx_at < io.lookups[i].tx.len() { return }
+        let token = std.sys.Token { raw: TOKEN_DNS | (io.lookups[i].look.gen.to_u64() << 32) | i }
+        if (try std.sys.Poll.modify_fd(mut io.poller, io.lookups[i].fd[0].borrow(), token, std.sys.Interest.of(.Readable))) is .Err(_) { io.dns_send(i); return }
+    }
+    io.net_in.clear()
+    let got = read_packet(io.lookups[i].fd, mut io.net_in, 65_536)
+    if got == -1 { return }
+    if got <= 0 {
+        // A resolver may close after replying to one family. Keep that usable address.
+        if !io.lookups[i].look.addrs().is_empty() { io.dns_finish(i) } else { io.dns_send(i) }
+        return
+    }
+    io.lookups[i].rx.push_bytes(io.net_in)
+    while io.lookups[i].rx.len() >= 2 {
+        let end = 2 + std.bytes.load_u16_be(io.lookups[i].rx, 0).to_u64()
+        if io.lookups[i].rx.len() < end { return }
+        let state = io.lookups[i].look.take(io.lookups[i].rx.view_range(2, end), io.now)
+        io.lookups[i].rx.consume(end)
+        match state {
+            .Waiting => io.soon(io.lookups[i].look.deadline_ns)
+            .Done => { io.dns_finish(i); return }
+            .NextTry | .AskStream => {
+                // A valid reply for the other family is still useful if this family failed.
+                if !io.lookups[i].look.addrs().is_empty() { io.dns_finish(i) } else { io.dns_send(i) }
+                return
+            }
         }
     }
 }

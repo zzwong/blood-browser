@@ -43,6 +43,12 @@ pub struct Context {
     /// Time all draws took.
     spent: u64 = 0
     pub deadline_ns: u64 = 0
+    /// A renderer limit truncated a draw; used to emit one warning per context.
+    pub draw_cut_off: bool = false
+    /// The truncation used the initial 1.2 s limit rather than the 350 ms limit.
+    pub generous_draw_limit: bool = false
+    /// The cutoff warning was already reported for this context.
+    pub warned_draw_cut_off: bool = false
 }
 priv struct Buffer { data: Vec<u8> = [], usage: u32 = 35044, target: u32 = 0 }
 @derive(Copy)

@@ -90,9 +90,13 @@ priv fn stroke_reach(p:Painter,g:Svg,n:base.NodeId,a:Pen) -> f32 {
     a.width
 }
 
-priv fn svg_text_ink(mut p:Painter,g:Svg,n:base.NodeId,a:Pen,q:raster.Path,bounds:base.Rect) {
+priv fn svg_text_ink(mut p:Painter,mut db:fonts.FontDb,g:Svg,n:base.NodeId,a:Pen,q:raster.Path,bounds:base.Rect,depth:u32,mut budget:u32) {
     for step in svg_order(g,n) {
-        if step == 0 { p.c.fill(q,a.rule,svg_source(g,a.paint_fill,a,bounds,a.fill,a.fill_alpha),.SrcOver) }
+        if step == 0 {
+            if a.paint_fill.is_some() && g.d.atoms.text(g.d.at(a.paint_fill).name) == "pattern" {
+                svg_pattern(mut p,mut db,g,a.paint_fill,a,bounds,q,depth+1,mut budget)
+            } else { p.c.fill(q,a.rule,svg_source(g,a.paint_fill,a,bounds,a.fill,a.fill_alpha),.SrcOver) }
+        }
         if step == 1 { svg_stroke(mut p,g,n,a,q,bounds) }
     }
 }

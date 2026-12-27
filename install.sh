@@ -57,7 +57,7 @@ on_path() { # new terminals find it; this one needs the printed line
 }
 
 finished() {
-    no() { echo "There is no finished program for this machine: $1. In a checkout, ./install.sh build compiles it." >&2; exit 1; }
+    no() { echo "There is no finished program for this machine: $1. Source builds for unsupported CPUs have not been verified." >&2; exit 1; }
     case "$(uname -s) $(uname -m)" in
         'Linux x86_64') asset=blood-browser-linux-x64.gz
             grep -qw avx2 /proc/cpuinfo || no 'the processor has no AVX2' ;;

@@ -74,6 +74,24 @@ priv fn field_place(mut rt: js.Runtime, n: base.NodeId, p: base.Point) -> u32 {
     html_units(value[..value.floor_char_boundary(at)])
 }
 
+/// A flex or grid item has its own paragraph. Bare text in an inline
+/// container still belongs to the surrounding paragraph.
+priv fn click_paragraph(h: Host, n: base.NodeId, block: base.NodeId) -> base.NodeId {
+    let at = n
+    while at.is_some() && at != block {
+        let parent = h.doc.at(at).parent
+        if parent.is_none() { break }
+        let style = style_of(h, parent)
+        if style < h.view.styles.pool.len() {
+            let display = h.view.styles.pool[style].display
+            if h.doc.at(at).kind is .Element && display is .InlineFlex | .InlineGrid | .Flex | .Grid { return at }
+            if display is .Flex | .Grid { return parent }
+        }
+        at = parent
+    }
+    block
+}
+
 /// What a press of the main button selects: a caret, a word for the second press in a row, everything
 /// or a paragraph for the third.
 priv fn press_select(mut rt: js.Runtime, n: base.NodeId, p: Pointer) {
@@ -116,11 +134,19 @@ priv fn press_select(mut rt: js.Runtime, n: base.NodeId, p: Pointer) {
         return
     }
     let block = block_of(rt.host.doc, at.node, if top.is_some() { top } else { rt.host.doc.root })
-    let c = caret_spots(mut rt.host, block)
+    let paragraph = if p.count >= 3 && top.is_some() { click_paragraph(rt.host, at.node, block) } else { block }
+    let c = caret_spots(mut rt.host, paragraph)
     let k = caret_index(rt.host.doc, c, at)
     let (a, b) = press_span(c, k, p.count, false)
     let from = if a < c.list.len() { c.list[a].at } else { c.tail }
     let to = caret_place(c, b)
+    // Include the paragraph break up to, but not into, the following text.
+    if paragraph != block && b == c.list.len() {
+        let next = rt.host.doc.next_skipping(paragraph, block)
+        if next.is_some() && (text_node(rt.host.doc, next) || (rt.host.doc.at(next).kind is .Element && !edit_atomic(rt.host.doc, next))) {
+            if css_box(rt.host, next) != layout.NONE { to = Bound { node: next } }
+        }
+    }
     select_between(mut rt, from, to)
     rt.host.events.input.press = .Some((from, to))
 }

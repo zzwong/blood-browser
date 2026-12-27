@@ -104,7 +104,7 @@ priv fn attribute_trust(d: dom.Document, n: base.NodeId, name: str, plain: bool)
     let tag = d.atoms.text(e.name)
     if e.ns is .Svg && tag == "script" && name is "href" | "xlink:href" { return .Some((.Url, "SVGScriptElement href")) }
     if !plain { return .None }
-    if name.starts_with("on") && (e.ns is .Html | .Svg | .MathMl) { for h in HANDLERS { if h.event == name[2..] { return .Some((.Script, "Element $name")) } } }
+    if name.starts_with("on") && (e.ns is .Html | .Svg | .MathMl) { if handler_attribute(name[2..]) { return .Some((.Script, "Element $name")) } }
     if !(e.ns is .Html) { return .None }
     match tag {
         "iframe" if name == "srcdoc" => .Some((.Html, "HTMLIFrameElement srcdoc"))

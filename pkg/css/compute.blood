@@ -180,6 +180,16 @@ priv fn apply_text(mut st: Styles, mut t: TextStyle, p: u16, v: Val, dark: bool)
         // `currentcolor`, the initial value, stays open: whoever inherits it uses their own colour.
         prop.WEBKIT_TEXT_FILL_COLOR => t.fill = if v is .Kw(w) && w == kw.CURRENTCOLOR { .None } else { .Some(resolve_color(v, ColorCtx { dark, cur: Paint { c: t.color } }).c) }
         prop.WEBKIT_TEXT_STROKE_WIDTH => t.stroke_width = match k { kw.THIN => 1.0, kw.MEDIUM => 3.0, kw.THICK => 5.0, _ => x }
+        prop.PAINT_ORDER => {
+            t.stroke_order = 1
+            if k == kw.STROKE { t.stroke_order = 0 }
+            else if v is .Seq(xs) {
+                for part in xs {
+                    if key(part) == kw.STROKE { t.stroke_order = 0; break }
+                    if key(part) == kw.FILL { break }
+                }
+            }
+        }
         prop.WEBKIT_TEXT_STROKE_COLOR => t.stroke = if v is .Kw(w) && w == kw.CURRENTCOLOR { .None } else { .Some(resolve_color(v, ColorCtx { dark, cur: Paint { c: t.color } }).c) }
         prop.QUOTES => {
             t.quotes = []

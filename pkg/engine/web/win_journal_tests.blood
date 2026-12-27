@@ -66,3 +66,22 @@ test "history: a sandboxed frame can't take the page through its history" {
     p.wait(.Delay(30), 1000)?
     assert p.evaluate("history.state")? == "2"
 }
+
+test "history: saved form state excludes secret controls" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let _ = p.set_content("<form autocomplete=off><input id=off></form><input id=i><textarea id=t></textarea><input type=checkbox id=c><input id=password type=password><input id=hidden type=hidden value=secret><input id=file type=file><input id=otp autocomplete=one-time-code><input id=cc autocomplete=cc-number>", "https://history.test/one")
+    p.wait(.Load, 1000)?
+    p.type_text("#i", "kept")?
+    p.type_text("#t", "kept")?
+    p.set_checked("#c", true)?
+    let _ = p.evaluate("off.value='private';password.value='secret';hidden.value='changed';otp.value='code';cc.value='card';1")?
+    journal_scroll(mut p.host)
+    let .Some(j) = p.host.journals.get_view(0) else { assert false; return }
+    let .Some(e) = j.entry(0, j.at) else { assert false; return }
+    let saved = e.form
+    assert saved.len() == 3
+    assert saved[0].ident == "#i" && saved[0].value == "kept"
+    assert saved[1].ident == "#t" && saved[1].value == "kept"
+    assert saved[2].ident == "#c" && saved[2].checked
+}

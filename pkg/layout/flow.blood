@@ -794,6 +794,10 @@ pub fn Ctx.layout_box(mut c: Ctx, b: u32, w: f32, h: f32, def: bool, cw: f32, ch
         own = within(own,lim)
         ih = fmax(own - bp - above,0.0)
     }
+    let generated_control = kind is .Replaced && c.t.boxes[b].first != NONE
+    // Generated children have normal layout side effects, but their height
+    // never participates in sizing the replaced control.
+    if generated_control { c.layout_root(b, iw, ih, ph, hi) }
     let content = match kind {
         .Replaced => fmax(if h.is_nan() {
             // A control may be stretched to a width it wouldn't take by itself.

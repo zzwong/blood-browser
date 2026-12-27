@@ -598,3 +598,14 @@ test "own property cache falls back after an inherited accessor replaces it" {
       """, "own-cache-accessor.js")?
     assert rt.to_utf8(got) == "9,7"
 }
+
+test "a cached typed array length follows its buffer and any replaced getter" {
+    let read = "function read(a){let n;for(let i=0;i<3;i++)n=a.length;return n}"
+    verify_script("${read}[new Uint8Array(5),new Uint16Array(4),new Float64Array(3),new Uint8Array(new ArrayBuffer(8),2,3),new Uint8ClampedArray(0)].map(read).join()", "5,4,3,3,0")?
+    verify_script("${read}let b=new ArrayBuffer(8,{maxByteLength:16}),a=new Uint8Array(b,4,4),w=new Uint16Array(b),r=[read(a),read(w)];b.resize(6);r.push(read(a),read(w));b.resize(16);r.push(read(a),read(w));r.join()", "4,4,0,3,4,8")?
+    verify_script("${read}let a=new Uint8Array(4),r=[read(a)];a.buffer.transfer();r.push(read(a));r.join()", "4,0")?
+    verify_script("${read}let a=new Uint8Array(4),b=new Uint8Array(6);Object.defineProperty(b,'length',{get(){return 'own'}});[read(a),read(b),read(a)].join()", "4,own,4")?
+    verify_script("${read}let a=new Uint8Array(4),p=Object.getPrototypeOf(Uint8Array.prototype),r=[read(a)];Object.defineProperty(p,'length',{get(){return 'new'}});r.push(read(a));r.join()", "4,new")?
+    verify_script("${read}class T extends Uint8Array{get length(){return super.length*2}};[read(new Uint8Array(4)),read(new T(4)),read([1,2]),read('abc')].join()", "4,8,2,3")?
+    verify_script("${read}let a=new Uint8Array(4),b=new Uint8Array(4),c=new Uint8Array(4),r=[read(a)];Object.setPrototypeOf(a,[1,2]);Object.setPrototypeOf(b,function(x,y,z){});Object.setPrototypeOf(c,null);r.push(read(a),read(b),read(c));r.join()", "4,2,3,")?
+}

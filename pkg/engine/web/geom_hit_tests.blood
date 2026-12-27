@@ -25,3 +25,23 @@ test "legacy rectangular clips exclude hit targets including positioned children
     assert at_point(mut p,html,20,20) == "\"b\""
     assert at_point(mut p,html,48,20) == "\"a\""
 }
+
+test "hit testing skips inert elements and descendants" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { width: 300.0, height: 200.0, scripts: true, visuals: false })
+    defer p.close()
+    let html = "<button id=u style='position:fixed;left:0;top:0;width:100px;height:50px'>U</button><div inert style='position:fixed;inset:0'><span id=o>x</span></div>"
+    assert at_point(mut p, html, 20, 20) == "\"u\""
+    let ancestor = "<button id=u style='position:fixed;left:0;top:0;width:100px;height:50px'>U</button><div inert><div id=o style='position:fixed;inset:0'>x</div></div>"
+    assert at_point(mut p, ancestor, 20, 20) == "\"u\""
+}
+
+test "hit testing uses flat-tree inertness and modal dialogs escape inherited inertness" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { width: 300.0, height: 200.0, scripts: true, visuals: false })
+    defer p.close()
+    let _ = p.set_content("<button id=u style='position:fixed;left:0;top:0;width:100px;height:50px'>U</button><x-host><button id=slotted>slot</button></x-host><script>customElements.define('x-host',class extends HTMLElement {constructor(){super().attachShadow({mode:'open'}).innerHTML='<div inert style=position:fixed;inset:0><slot></slot></div>'}})</script>", "https://example.test/")
+    assert p.evaluate("document.elementFromPoint(20,20).id")? == "\"u\""
+    let _ = p.set_content("<section inert><dialog id=d><button id=ok style='width:100px;height:50px'>OK</button></dialog></section><script>d.showModal()</script>", "https://example.test/")
+    assert p.evaluate("document.elementFromPoint(innerWidth/2,innerHeight/2).id")? == "\"ok\""
+    let _ = p.evaluate("d.inert=true")?
+    assert p.evaluate("document.elementFromPoint(innerWidth/2,innerHeight/2).id")? != "\"ok\""
+}

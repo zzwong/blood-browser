@@ -76,6 +76,11 @@ priv fn switches(mut c: Cdp, p: web.Page, session: u32, domain: str, method: str
             .Some("{}")
         }
         "Performance.getMetrics" => .Some("{\"metrics\":${page_metrics(p)}}")
+        // This browser has no page-level security assessment yet. Do not claim
+        // subscription success: callers need an explicit error rather than waiting
+        // for visibleSecurityStateChanged events that cannot be produced safely.
+        "Security.enable" => fail unknown(method)
+        "Security.disable" => .Some("{}")
         "Security.setIgnoreCertificateErrors" => {
             c.target_insecure = j_bool(v, "ignore", false)
             p.host.io.send(.IgnoreCertificateErrors(c.config.insecure || c.config.browser_insecure || c.target_insecure))

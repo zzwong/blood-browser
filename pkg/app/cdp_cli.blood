@@ -14,6 +14,16 @@ priv fn number_in(name: str, text: str, max: u64) -> u64 fails { ApiError } {
     n
 }
 
+
+/// Chrome accepts `direct://` as its no-proxy sentinel. Launchers sometimes
+/// include shell quotes in the argument, so strip one matching quote pair.
+priv fn normalize_proxy_server(value: str) -> str {
+    let text = value.trim()
+    if text.len() >= 2 && ((text.starts_with("\"") && text.ends_with("\"")) || (text.starts_with("'") && text.ends_with("'"))) { text = text[1..text.len() - 1].trim() }
+    if text == "direct://" { return "" }
+    text
+}
+
 /// Chrome's flags that mean something here. The many others it takes are accepted and ignored: launchers
 /// pass dozens.
 priv fn cdp_config(args: [str], secret: str) -> CdpConfig fails { ApiError } {
@@ -26,6 +36,7 @@ priv fn cdp_config(args: [str], secret: str) -> CdpConfig fails { ApiError } {
     let extensions_disabled = false
     let automation = false
     let files = false
+    let no_proxy_server = false
     let i: u64 = 0
     while i < args.len() {
         let a = args[i].clone()
@@ -73,7 +84,8 @@ priv fn cdp_config(args: [str], secret: str) -> CdpConfig fails { ApiError } {
             }
             "--user-agent" => c.page.user_agent = value
             "--lang" => c.page.language = value
-            "--proxy-server" => c.page.proxy = value
+            "--proxy-server" => if !no_proxy_server { c.page.proxy = normalize_proxy_server(value) }
+            "--no-proxy-server" => no_proxy_server = true
             "--proxy-bypass-list" => c.page.no_proxy = value
             "--host-resolver-rules" => c.page.host_rules = value
             "--ignore-certificate-errors" => c.page.insecure = true
@@ -81,6 +93,13 @@ priv fn cdp_config(args: [str], secret: str) -> CdpConfig fails { ApiError } {
             // Of ours a wrong name is a mistake; Chrome's are too many to know.
             _ => if serve { fail bad("unknown option for serve --cdp: $name") }
         }
+    }
+    // Validate only the final setting: --no-proxy-server wins regardless of
+    // ordering and may deliberately suppress an otherwise invalid proxy flag.
+    if no_proxy_server { c.page.proxy = "" }
+    if !c.page.proxy.is_empty() {
+        let trial = net.Config {}
+        set_proxies(mut trial, c.page.proxy) catch { e => fail bad("--proxy-server: ${e.message}") }
     }
     c.bidi = !serve && (c.port_given || !c.pipe)
     let local = c.host.starts_with("127.") || c.host == "::1"

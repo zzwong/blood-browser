@@ -180,7 +180,7 @@ priv fn draw_with_tasks(mut g: Context, args: DrawArgs) -> Reply needs { std.tas
 }
 
 priv fn draw_using(mut g: Context, args: DrawArgs,
-    shade: (mut Target,State,Program,mut Machine,Triangle,Textures,mut i64) -> bool) -> Reply {
+    shade: (mut Target,State,Program,mut Machine,Triangle,Textures,mut i64) -> DrawStop) -> Reply {
     let indexed = args.indexed
     let instanced = args.instanced
     let u = args.u
@@ -201,6 +201,8 @@ priv fn draw_using(mut g: Context, args: DrawArgs,
     let stop = began+(if generous { 1200000000u64 } else { 350000000u64 })
     g.state.until = if g.deadline_ns == 0 { stop } else { std.num.min(stop,g.deadline_ns) }
     g.fuel = if generous { 600000000 } else { 150000000 }
+    g.draw_cut_off = false
+    g.generous_draw_limit = generous
     let stream = g.streams[g.feedback]
     let output = Stream { on:stream.active && !stream.paused }
     if output.on {
@@ -210,8 +212,12 @@ priv fn draw_using(mut g: Context, args: DrawArgs,
     }
     let before = g.target.samples
     let err = draw(mut g.target,g.state,g.programs[g.program],src,g.buffers,g.tex,mut output,mut g.fuel,shade)
-    g.spent += std.perf.now_ns()-began
-    if err != 0 { return error(mut g,err) }
+    let ended = std.perf.now_ns()
+    g.spent += ended-began
+    // OUT_OF_MEMORY also reports genuine allocation and object-count limits.
+    // Warn only when the wall-clock cap, not the instruction budget, ended a draw.
+    if err == 1286 && g.state.until == stop { g.draw_cut_off = true }
+    if err != 0 { return error(mut g,if err == 1286 { 1285 } else { err }) }
     if output.on && !finish_feedback(mut g,output,count*instances) { return error(mut g,1282) }
     if g.counters.occlusion != 0 && g.target.samples != before {
         g.counters.queries[g.counters.occlusion].count = 1
@@ -476,8 +482,8 @@ priv fn bound(mut g: Context, name: str, a: Args, schedule: (mut Context, move D
             if name.starts_with("vertexAttrib") { return attrib_call(mut g,name,a) }
             if name.starts_with("uniform") && a.id[0] != 0 {
                 if a.parent != g.program { return error(mut g,1282) }
-                if name.starts_with("uniformMatrix") && u[1] != 0 && !g.settings.two { return error(mut g,1281) }
-                let e = uniform(mut g.programs[g.program],a.id[0],a.values,uniform_family(name),uniform_size(name))
+                if name.starts_with("uniformMatrix") && a.transpose && !g.settings.two { return error(mut g,1281) }
+                let e = uniform(mut g.programs[g.program],a.id[0],a.values,uniform_family(name),uniform_size(name),name.starts_with("uniformMatrix") && a.transpose)
                 if e != 0 { return error(mut g,e) }
             }
         }

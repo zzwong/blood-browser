@@ -16,7 +16,7 @@ priv fn listed(name: str) -> bool {
 }
 
 /// Offset of the longest matching public suffix, including private registries.
-priv fn suffix(host: str) -> u64 {
+pub fn suffix(host: str) -> u64 {
     let at: u64 = 0
     while at < host.len() {
         let dot = std.bytes.find_byte(host, at, host.len(), '.')

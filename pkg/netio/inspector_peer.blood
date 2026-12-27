@@ -32,6 +32,30 @@ priv fn cert_name(leaf: [u8], name: std.bytes.Span) -> str {
     display_name(leaf[at..end]) ?? ""
 }
 
+/// The displayable DNS and IP entries in a validated GeneralNames sequence.
+priv fn cert_sans(leaf: [u8], san: Option<std.bytes.Span>) -> Option<Vec<str>> {
+    let out: Vec<str> = []
+    let .Some(span) = san else { return .Some(out) }
+    let reader = tls.DerReader.new(leaf)
+    let names = reader.over(span) ?? return .None
+    while !names.done() {
+        let item = names.next(leaf) ?? return .None
+        let at = item.body.off.to_u64()
+        let end = at + item.body.len.to_u64()
+        if end > leaf.len() { return .None }
+        if item.tag == 0x82 { out.push(std.text.from_utf8_lossy(leaf[at..end])) }
+        else if item.tag == 0x87 && item.body.len == 4 {
+            let octets: [u8; 4] = [leaf[at], leaf[at + 1], leaf[at + 2], leaf[at + 3]]
+            out.push(std.sys.Ipv4Addr.from_octets(octets).text())
+        } else if item.tag == 0x87 && item.body.len == 16 {
+            let octets: [u8; 16] = [0; 16]
+            for i in 0..16 { octets[i] = leaf[at + i] }
+            out.push(std.sys.Ipv6Addr.from_octets(octets).text())
+        }
+    }
+    .Some(out)
+}
+
 priv fn inspector_peer(t: Tls) -> Option<PeerInfo> {
     let leaf = t.session.certificate()
     // A resumed connection does not necessarily have a leaf to report.
@@ -41,7 +65,7 @@ priv fn inspector_peer(t: Tls) -> Option<PeerInfo> {
     .Some(PeerInfo {
         protocol: if info.version is .Tls13 { "TLS 1.3" } else { "TLS 1.2" }
         cipher: info.suite.clone(), group: info.group.clone()
-        issuer: cert_name(leaf, cert.issuer), subject: cert_name(leaf, cert.subject)
+        issuer: cert_name(leaf, cert.issuer), subject: cert_name(leaf, cert.subject), san: cert_sans(leaf, cert.san) ?? []
         start: cert.not_before, end: cert.not_after
     })
 }

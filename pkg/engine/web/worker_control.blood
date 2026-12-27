@@ -56,6 +56,10 @@ pub fn Host.stop_worker(mut h: Host, serial: u64) -> bool {
 priv fn retire_worker(mut h: Host, ix: u32) {
     if ix >= h.platform.workers.len() || h.platform.workers[ix].stopped { return }
     h.platform.workers[ix].stopped = true
+    // Reclaim this realm at the next task boundary. A stopped worker is not
+    // history, and its heap may otherwise survive until the ordinary frame
+    // sweep threshold while serial replacements accumulate.
+    h.sweep_at = 0
     let reg = h.platform.workers[ix].service
     if reg < h.services.registrations.len() && h.services.registrations[reg].worker == ix {
         // A debugger can stop a running worker without deleting the
@@ -64,14 +68,19 @@ priv fn retire_worker(mut h: Host, ix: u32) {
         h.services.registrations[reg].doc = NO_SLOT
     }
     let doc = h.platform.workers[ix].doc
+    // Both held and scheduled mail own entries in the page-wide queue.
+    // Only discard mail addressed to this worker. A post to its owner may
+    // still be waiting for delivery when the worker calls close().
     let ids = std.mem.take(mut h.platform.workers[ix].inbox)
+    for a in h.scheduler.alarms {
+        if a.doc == doc && a.kind is .Platform && a.handle >= 0x80000000 { ids.push(a.handle) }
+    }
+    h.scheduler.alarms.retain { a => a.doc != doc }
     for id in ids {
         if h.platform.mail.remove(id) is .Some(mail) { h.platform.mail_bytes -= mail_size(mail) }
     }
     if h.platform.workers[ix].fetch is .Some(id) { h.io.send(.Cancel(id)) }
     h.platform.workers[ix].source = .None
-    // Keep scheduled message alarms: they own mail entries until delivery.
-    h.scheduler.alarms.retain { a => a.doc != doc || a.kind is .Platform }
     for i in 0..h.platform.workers.len() {
         if h.platform.workers[i].owner == doc { retire_worker(mut h,i.to_u32()) }
     }

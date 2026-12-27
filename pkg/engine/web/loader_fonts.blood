@@ -12,9 +12,6 @@ pub enum FontsPhase { Off, Listing, Indexing, Ready }
 /// estimates when it runs out.
 const FONT_WAIT_NS: u64 = 5_000_000_000
 
-/// The name of the saved index in the I/O thread's cache.
-const FONT_CACHE: str = "fonts.idx"
-
 /// Names and metrics often follow the outlines. Read both ends for the
 /// index and leave the large glyph data on disk until layout needs it.
 priv const FONT_HEAD: u64 = 1_048_576
@@ -79,8 +76,8 @@ pub struct FontState {
     pub phase: FontsPhase = .Off
     pub enabled: bool = false
     priv started: u64 = 0
-    /// The saved index from an earlier run, until the list of files says what of it still holds.
-    pub saved: Vec<u8> = []
+    /// Only the scan that acquired the index lock may release it.
+    priv scan: Option<net.ReqId> = .None
     /// Files being read: path by index, for `Load.FontFile`.
     pub files: Vec<net.FontFile> = []
     /// How many of them haven't come yet.
@@ -100,24 +97,28 @@ pub fn Host.start_fonts(mut h: Host) {
     if !(h.font.phase is .Off) { return }
     h.font.phase = .Listing
     h.font.started = now()
-    // The cache answers first: the I/O thread takes commands in order.
-    if h.font.previous.is_empty() {
-        let saved = h.io.fresh_id()
-        h.loads.insert(saved.raw, Pending { doc: 0, what: .FontIndex })
-        h.io.send(.LoadCache { id: saved, name: FONT_CACHE })
-    }
     let id = h.io.fresh_id()
     h.loads.insert(id.raw, Pending { doc: 0, what: .FontIndex })
-    if h.font.previous.is_empty() { h.io.send(.ListFonts(id)) }
-    else {
+    if h.font.previous.is_empty() {
+        h.font.scan = .Some(id)
+        h.io.send(.ListFonts(id))
+    } else {
         let files = std.mem.take(mut h.font.previous[0].files)
         let watch = std.mem.take(mut h.font.previous[0].watch)
         h.io.send(.CheckFonts { id, files, watch })
     }
 }
 
+priv fn finish_font_scan(mut h: Host) {
+    h.font.phase = .Ready
+    if h.font.scan is .Some(id) {
+        h.io.send(.FinishFonts(id))
+        h.font.scan = .None
+    }
+}
+
 /// The answer to `ListFonts`. Files the saved index doesn't know are read once.
-pub fn Host.fonts_listed(mut h: Host, move files: Vec<net.FontFile>, move watch: Vec<net.FontFile>, hit: bool) {
+pub fn Host.fonts_listed(mut h: Host, move files: Vec<net.FontFile>, move watch: Vec<net.FontFile>, hit: bool, move saved: Vec<u8> = []) {
     let listed = now()
     h.font.watch = move watch
     if move (try h.font.previous.pop()) is .Ok(cached) {
@@ -144,7 +145,6 @@ pub fn Host.fonts_listed(mut h: Host, move files: Vec<net.FontFile>, move watch:
         }
     }
     h.font.files.sort_by { a, b => a.path.cmp(b.path) }
-    let saved = std.mem.take(mut h.font.saved)
     let known = h.db.load_index(saved, now)
     if h.o.timings {
         h.clock.add("font scan span", (listed - h.font.started) / 1000)
@@ -153,9 +153,9 @@ pub fn Host.fonts_listed(mut h: Host, move files: Vec<net.FontFile>, move watch:
     h.font.phase = .Indexing
     if known == h.font.files.len() {
         if known > 0 && fonts.old_index(saved) {
-            h.io.send(.SaveCache { name: FONT_CACHE, bytes: h.db.save_index() })
+            h.io.send(.SaveCache { name: net.FONT_CACHE, bytes: h.db.save_index() })
         }
-        h.font.phase = .Ready
+        finish_font_scan(mut h)
         return
     }
     for i in 0..h.font.files.len() {
@@ -164,13 +164,12 @@ pub fn Host.fonts_listed(mut h: Host, move files: Vec<net.FontFile>, move watch:
             read_font_file(mut h, i.to_u32(), sample)
         }
     }
-    if h.font.reading == 0 { h.font.phase = .Ready }
+    if h.font.reading == 0 { finish_font_scan(mut h) }
 }
 
 /// Every file is indexed: keep that for the next run. Loading it back puts the files in the same
 /// order that run will see, so both choose the same faces.
 priv fn save_fonts(mut h: Host) {
-    h.font.phase = .Ready
     let bytes = h.db.save_index()
     let now: Map<str, (u64, i64)> = Map.new()
     for i in 0..h.font.files.len() { now.insert(h.font.files[i].path.clone(), (h.font.files[i].size, h.font.files[i].mtime)) }
@@ -179,7 +178,8 @@ priv fn save_fonts(mut h: Host) {
     h.db = move db
     h.db.enter_document(h.at)
     h.db.set_fixed_family(h.o.fixed_font)
-    h.io.send(.SaveCache { name: FONT_CACHE, bytes: move bytes })
+    h.io.send(.SaveCache { name: net.FONT_CACHE, bytes: move bytes })
+    finish_font_scan(mut h)
 }
 
 priv fn is_font_path(path: str) -> bool {
@@ -240,7 +240,7 @@ priv fn wait_fonts(mut h: Host, indexing: bool) {
             // Late retries can finish out of order without the path-order
             // rebuild in save_fonts. Don't carry that index to another page.
             if indexing { h.font.watch.clear() }
-            h.font.phase = .Ready
+            finish_font_scan(mut h)
             return
         }
         if h.io.next(until - t) is .Some(ev) {

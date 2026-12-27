@@ -58,7 +58,7 @@ priv fn get(move h: net.Handle, urls: Vec<str>, action: str) -> str {
                 }
                 .Some(.Failed { kind, message, .. }) => { report.push("${std.text.show(kind).replace("ErrorKind.", "")}: $message\n"); break }
                 .Some(.Cookies { text, .. }) => { report.push("cookies $text\n"); break }
-                .Some(.Fonts { files, .. }) => { report.push("fonts ${files.len()}\n"); break }
+                .Some(.Fonts { id, files, .. }) => { h.send(.FinishFonts(id)); report.push("fonts ${files.len()}\n"); break }
                 .Some(.WsOpened { id, protocol }) => {
                     report.push("ws $protocol ")
                     h.send(.WsSend { id, text: true, bytes: std.bytes.of_str("Hello") })

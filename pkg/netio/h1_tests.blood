@@ -75,3 +75,37 @@ test "chunks however they are cut" {
     let c = Chunks {}
     assert (try c.feed("2\r\nabc", mut out)) is .Err(_)
 }
+
+test "any number of chunks, and a limit on each one's extensions" {
+    let c = Chunks {}
+    let out: Vec<u8> = []
+    for _ in 0..70_000 {
+        let _ = c.feed("1\r\nx\r\n", mut out)?
+        out.clear()
+    }
+    let _ = c.feed("0\r\n\r\n", mut out)?
+    assert c.done()
+    let long = Chunks {}
+    let _ = long.feed("1;", mut out)?
+    let filler: Vec<u8> = Vec.filled(65_537, 'a')
+    assert (try long.feed(filler, mut out)) is .Err(_)
+}
+
+test "trailers remain independent from chunk extensions and have a cumulative limit" {
+    let out: Vec<u8> = []
+    let trailers = Chunks {}
+    let extension: Vec<u8> = Vec.filled(65_535, 'a')
+    let _ = trailers.feed("1;", mut out)?
+    let _ = trailers.feed(extension, mut out)?
+    let _ = trailers.feed("\r\nx\r\n0\r\nTrailer: accepted\r\n\r\n", mut out)?
+    assert trailers.done() && out.to_str()? == "x"
+
+    let too_many = Chunks {}
+    let first: Vec<u8> = Vec.filled(40_000, 'a')
+    let second: Vec<u8> = Vec.filled(25_536, 'b')
+    let _ = too_many.feed("0\r\n", mut out)?
+    let _ = too_many.feed(first, mut out)?
+    let _ = too_many.feed("\r\n", mut out)?
+    let _ = too_many.feed(second, mut out)?
+    assert (try too_many.feed("\r\n", mut out)) is .Err(_)
+}

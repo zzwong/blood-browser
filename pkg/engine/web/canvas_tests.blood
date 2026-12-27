@@ -414,3 +414,49 @@ test "canvas JS: repairing opaque alpha leaves preview pixels outside the clip a
         sample() === before && dest.getImageData(1,0,1,1).data[0] === 255
         ""","canvas")? == js.TRUE
 }
+
+test "rows of image data in the canvas's colour space round like the general rules" {
+    let src: Vec<u8> = []
+    for a in 0u32..256 { for v in 0u32..256 { for x in [v, 255 - v, 0, a] { src.push(x.to_u8()) } } }
+    let straight: Vec<u8> = Vec.filled(src.len(), 9)
+    let pre: Vec<u8> = Vec.filled(src.len(), 9)
+    let solid: Vec<u8> = Vec.filled(src.len(), 9)
+    cv_straight_row(mut straight, src)
+    cv_premultiplied_row(mut pre, src, false)
+    cv_premultiplied_row(mut solid, src, true)
+    let bad: u32 = 0
+    for i in 0u64..src.len() {
+        let a = src[i | 3]
+        let v = src[i]
+        if i % 4 == 3 {
+            if straight[i] != a || pre[i] != a || solid[i] != 255 { bad += 1 }
+            continue
+        }
+        if straight[i] != (if a == 0 { 0u8 } else { cv_byte(v.to_f32() / a.to_f32()) }) { bad += 1 }
+        if pre[i] != ((v.to_u32() * a.to_u32() + 127) / 255).to_u8() || solid[i] != v { bad += 1 }
+    }
+    assert bad == 0
+}
+
+test "canvas JS: image data with edges outside the canvas, dirty boxes and opaque canvases" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    install_bindings(mut rt, false)
+    assert rt.eval_script("""
+        const src = new ImageData(12,3);
+        for (let i = 0; i < 36; i++) src.data.set([i * 7, 255 - i, i, [255,128,0,1][i >> 2 & 3]], i * 4);
+        const run = options => {
+            const ctx = new OffscreenCanvas(11,3).getContext("2d",options), out = [];
+            ctx.putImageData(src,-2,1);
+            out.push(ctx.getImageData(-1,-1,14,5).data);
+            ctx.putImageData(src,1,-1,9,3,-6,-2);
+            out.push(ctx.getImageData(12,3,-13,-4).data);
+            return out.map(d => Array.from(d));
+        };
+        const wide = run({colorType:"float16"}), plain = run(), opaque = run({alpha:false});
+        const near = plain.every((d,n) => d.every((v,i) => i % 4 === 3 ? v === wide[n][i] : d[i | 3] === 1 || Math.abs(v - wide[n][i]) <= 1));
+        const inside = (n,x,y) => n ? x >= 1 && x < 12 && y >= 1 : x >= 1 && x < 12 && y >= 1 && y < 4;
+        const solid = opaque.every((d,n) => d.every((v,i) => i % 4 !== 3 || v === (inside(n, (i >> 2) % (n ? 13 : 14), Math.floor((i >> 2) / (n ? 13 : 14))) ? 255 : 0)));
+        near && solid && opaque[0][14 * 8 + 4 + 0] === src.data[8] && plain[0].some(v => v)
+        ""","canvas")? == js.TRUE
+}

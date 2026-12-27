@@ -40,6 +40,17 @@ test "DOM: create, append, move and remove" {
     verify_page("<b></b><i></i>", "doc.body.replaceChild(doc.createTextNode('t'), doc.body.firstChild); doc.body.append('u', doc.createElement('q')); doc.body.innerHTML", "t<i></i>u<q></q>")?
 }
 
+test "DOM: classList reads stay live and keep the first occurrence of each token" {
+    verify_page("<a class='a b a' rel='next next prev'></a>", """
+        const a = doc.body.firstChild, list = a.classList;
+        const before = J(list.length, list[0], list.item(1), list.item(2) === null, list[2] === undefined);
+        a.setAttribute('class', 'B\\tβ B  b');
+        const after = J(list.length, list[0], list[1], list.item(2));
+        a.removeAttribute('class');
+        J(before, after, list.length, list.item(0) === null, a.relList.length, a.relList[1])
+        """, "2,a,b,true,true,3,B,β,b,0,true,2,prev")?
+}
+
 test "DOM: attributes, classList and nodes of attributes" {
     verify_page("<p></p>", "let p = doc.body.firstChild; p.setAttribute('Data-X', 1); p.className = 'a b'; p.classList.add('c', 'a'); p.classList.toggle('b'); p.id = 'z'; p.outerHTML + p.getAttribute('data-x')", "<p data-x=\"1\" class=\"a c\" id=\"z\"></p>1")?
     verify_page("<p title=t></p>", "let p = doc.body.firstChild; let a = p.getAttributeNode('title'); a.value = 'u'; let same = a === p.attributes[0] && a === p.attributes.title; p.removeAttribute('title'); J(same, a.value, a.ownerElement, p.attributes.length)", "true,u,,0")?
@@ -92,6 +103,21 @@ test "DOM: custom elements" {
     verify_page("", "$c customElements.define('a-a', A); let e = doc.createElement('a-a'); log.push('made'); doc.body.appendChild(e); doc.body.innerHTML = '<a-a></a-a>'; J(log.join(' '), new A().localName, customElements.get('a-a') === A)", "new made in out new in,a-a,true")?
     verify_page("", "class B extends HTMLButtonElement {}; customElements.define('b-b', B, {extends: 'button'}); let e = doc.createElement('button', {is: 'b-b'}); doc.body.innerHTML = '<button is=b-b></button>'; J(e instanceof B, doc.body.firstChild instanceof B)", "true,true")?
     verify_page("", "var out; customElements.whenDefined('q-q').then(c => out = c === Q); class Q extends HTMLElement {}; customElements.define('q-q', Q)", "true")?
+}
+
+test "DOM: querySelectorAll by id respects scope, duplicates and snapshots" {
+    verify_page("<div id=root><i id=x></i></div><b id=y></b>", """
+        const root = doc.querySelector('#root'), all = id => root.querySelectorAll('#' + id);
+        const old = all('x'), b = doc.querySelector('b');
+        const outside = all('y').length;
+        b.id = 'x';
+        root.append(b);
+        const both = all('x');
+        old[0].removeAttribute('id');
+        J(outside, all('root').length, all('missing').length, old.length, both.length,
+          both[0] === old[0], both[1] === b, all('x')[0] === b)
+        """, "0,0,0,1,2,true,true,true")?
+    verify_page("<div></div>", "let s=doc.querySelector('div').attachShadow({mode:'open'}); s.innerHTML='<i id=x></i>'; J(doc.querySelectorAll('#x').length,s.querySelectorAll('#x').length)", "0,1")?
 }
 
 test "DOM: shadow roots and slots" {
@@ -158,4 +184,20 @@ test "DOM: markup of a customized built-in names it, so that polyfills stay away
         [own.outerHTML, own.hasAttribute('is'), u.innerHTML, set.outerHTML, new L().cloneNode().outerHTML, new XMLSerializer().serializeToString(new L).includes('is=')].join('|')
         """, "t.js")?
     assert rt.to_utf8(v) == "<li is=\"x-li\"></li>|false|<li is=\"x-li\"></li><li></li>|<li is=\"other\"></li>|<li is=\"x-li\"></li>|false"
+}
+
+test "live lists of elements keep what they found when only text changes" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    html_fixture(mut rt, "<ul id=u><li>a</li><li>b</li><li>c</li></ul>")
+    let _ = rt.eval_script("var kids = u.children, tags = u.getElementsByTagName('li'), nodes = u.childNodes; var all = () => [kids.length, tags.length, nodes.length].join(); all()", "test.js")?
+    let before = rt.host.doc.elements
+    check_html(mut rt, "for (let i = 0; i < kids.length; i++) kids[i].textContent = 'x' + i; u.append('tail'); u.firstChild.append('y'); u.firstChild.firstChild.remove(); u.textContent === 'yx1x2tail' && all() === '3,3,4'")?
+    assert rt.host.doc.elements == before
+    // Every way an element comes or goes.
+    check_html(mut rt, "u.append(document.createElement('li')); let a = all(); u.firstChild.remove(); let b = all(); let f = document.createDocumentFragment(); f.append('t', document.createElement('li'), document.createElement('p')); u.prepend(f); let c = all(); u.insertBefore(kids[2], kids[0]); let d = kids[0].localName + all(); u.innerHTML = '<li>1</li>2'; let e = all(); u.replaceChildren(); [a, b, c, d, e, all()].join(' ') === '4,4,5 3,3,4 5,4,7 li5,4,7 1,1,2 0,0,0'")?
+}
+
+test "text put at the end of a node leaves ranges where they are and tells observers" {
+    verify_page("<p>a\u{1F600}</p>", "var out = []; let p = doc.body.firstChild, t = p.firstChild, r = doc.createRange(); r.setStart(t, 1); r.setEnd(t, 3); let o = new MutationObserver(() => {}); o.observe(p, { characterData: true, subtree: true, characterDataOldValue: true }); t.appendData('b\\u4e00'); t.appendData(''); let l = o.takeRecords(); out.push(t.length, t.data === 'a\\u{1F600}b\\u4e00', r.startOffset, r.endOffset, l.length, l[0].oldValue.length, l[1].oldValue.length); p.append('c', '', 'd'); r.setEnd(p.lastChild, 1); p.normalize(); out.push(p.childNodes.length, t.data.length, r.endContainer === t, r.endOffset); out.join()", "5,true,1,3,2,3,5,1,7,true,7")?
 }

@@ -369,6 +369,28 @@ priv fn enter(mut c: Ctx, mut b: Builder, doc: dom.Document, s: css.Styles, repl
                     c.w[x].nat = Replaced { w:size.w,h:size.h,ratio:0.0 }
                 }
             }
+            // Custom checkboxes and radios can generate ::before and ::after
+            // when their native appearance is disabled. Other replaced content
+            // (including other form controls and images) remains atomic.
+            let check = doc.attr(n,base.atom.TYPE) is .Some(kind) &&
+                (std.text.ascii_lower_str(base.own(kind)) == "checkbox" || std.text.ascii_lower_str(base.own(kind)) == "radio")
+            if doc.is_element(n,base.atom.INPUT) && check && s.pool[pool].appearance_none &&
+                (s.pseudos.contains((n.ix,css.Pseudo.Before)) || s.pseudos.contains((n.ix,css.Pseudo.After))) {
+                // The control itself establishes the same containing blocks
+                // before its generated children are built.
+                let l: view LStyle = c.ls[ls]
+                if l.transformed && !(l.only_filtered && doc.at(n).parent == doc.root) || l.contain & 6 != 0 {
+                    abs = x
+                    fix = x
+                } else if !(l.position is .Static) {
+                    abs = x
+                }
+                pseudo(mut c, mut b, doc, s, inner, n, .Before, abs, fix)
+                pseudo(mut c, mut b, doc, s, inner, n, .After, abs, fix)
+                // Replaced boxes remain roots, but their generated children
+                // need the normal flow wrapping used by ordinary containers.
+                c.fix_generated_children(inner)
+            }
             b.counters.truncate_scope(mark,b.level + 1)
             return
         }
@@ -941,6 +963,10 @@ priv fn not_part(k: Kind) -> bool { !is_table_part(k) }
 
 /// Once all children of `p` are there: wrap what needs an anonymous parent and decide whether `p`
 /// lays out lines or blocks.
+pub fn Ctx.fix_generated_children(mut c: Ctx, p: u32) {
+    fix_flow(mut c, p)
+}
+
 pub fn Ctx.fix_children(mut c: Ctx, p: u32) {
     let kind = c.t.boxes[p].kind
     match kind {

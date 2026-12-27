@@ -124,12 +124,14 @@ priv fn inclusive(a: Vertex, b: Vertex) -> bool {
 priv fn low(x: f32, y: f32, z: f32) -> i32 { std.num.min(x,std.num.min(y,z)).floor().to_i32() }
 priv fn high(x: f32, y: f32, z: f32) -> i32 { std.num.max(x,std.num.max(y,z)).ceil().to_i32() }
 
+priv enum DrawStop { Done, Fuel, Deadline }
+
 priv fn triangle(mut t: Target, s: State, p: Program, mut m: Machine, a: Vertex, v1: Vertex, v2: Vertex, tex: Textures, mut fuel: i64,
-    shade: (mut Target,State,Program,mut Machine,Triangle,Textures,mut i64) -> bool) -> bool {
+    shade: (mut Target,State,Program,mut Machine,Triangle,Textures,mut i64) -> DrawStop) -> DrawStop {
     let det = (v1.x-a.x)*(v2.y-a.y)-(v1.y-a.y)*(v2.x-a.x)
-    if det == 0.0 || !det.is_finite() { return true }
+    if det == 0.0 || !det.is_finite() { return .Done }
     let front = (det > 0.0) == s.ccw
-    if s.cull && (s.face == 1032 || front == (s.face == 1028)) { return true }
+    if s.cull && (s.face == 1032 || front == (s.face == 1028)) { return .Done }
     let b = if det > 0.0 { v1 } else { v2 }
     let c = if det > 0.0 { v2 } else { v1 }
     let clip = clip_rect(t,s)
@@ -137,7 +139,7 @@ priv fn triangle(mut t: Target, s: State, p: Program, mut m: Machine, a: Vertex,
     let right = std.num.min(clip[2],high(a.x,b.x,c.x))
     let bottom = std.num.max(clip[1],low(a.y,b.y,c.y))
     let top = std.num.min(clip[3],high(a.y,b.y,c.y))
-    if left >= right || bottom >= top { return true }
+    if left >= right || bottom >= top { return .Done }
     let tri = Triangle { a,b,c,det,front,left,right,bottom,top }
     shade(mut t,s,p,mut m,tri,tex,mut fuel)
 }
@@ -148,7 +150,7 @@ priv struct Triangle {
     left: i32, right: i32, bottom: i32, top: i32
 }
 
-priv struct Strip { target: Target, used: i64, ok: bool }
+priv struct Strip { target: Target, used: i64, stop: DrawStop }
 
 priv fn strip(t: Target, s: State, p: Program, seed: Machine, tri: Triangle, tex: Textures, budget: i64, y: i32) -> Strip {
     let part = tri
@@ -159,14 +161,14 @@ priv fn strip(t: Target, s: State, p: Program, seed: Machine, tri: Triangle, tex
     let local = Target { w:t.w,h:(part.top-y).to_u32(),format:t.format,opaque:t.opaque,color:move color }
     let m = Machine { r:seed.r.clone() }
     let left = budget
-    let ok = rows(mut local,s,p,mut m,part,tex,mut left,y.to_u32())
-    Strip { target:move local,used:budget-left,ok }
+    let stop = rows(mut local,s,p,mut m,part,tex,mut left,y.to_u32())
+    Strip { target:move local,used:budget-left,stop }
 }
 
-priv fn strips(mut t: Target, s: State, p: Program, seed: Machine, tri: Triangle, tex: Textures, mut fuel: i64) -> bool needs { std.tasks.Tasks } {
+priv fn strips(mut t: Target, s: State, p: Program, seed: Machine, tri: Triangle, tex: Textures, mut fuel: i64) -> DrawStop needs { std.tasks.Tasks } {
     let y = tri.bottom & ~1
     while y+64 <= tri.top {
-        if s.until != 0 && std.perf.now_ns() >= s.until { return false }
+        if s.until != 0 && std.perf.now_ns() >= s.until { return .Deadline }
         let budget = fuel/4
         let (a,b,c,d) = all {
             strip(t,s,p,seed,tri,tex,budget,y),
@@ -176,7 +178,8 @@ priv fn strips(mut t: Target, s: State, p: Program, seed: Machine, tri: Triangle
         }
         // An uneven workload can exceed a strip's share. Finish that
         // batch and the tail serially with the original draw budget.
-        if !a.ok || !b.ok || !c.ok || !d.ok { break }
+        if a.stop is .Fuel || b.stop is .Fuel || c.stop is .Fuel || d.stop is .Fuel { break }
+        if a.stop is .Deadline || b.stop is .Deadline || c.stop is .Deadline || d.stop is .Deadline { return .Deadline }
         for band in [move a,move b,move c,move d] {
             fuel -= band.used
             t.samples = t.samples.wrapping_add(band.target.samples)
@@ -184,14 +187,14 @@ priv fn strips(mut t: Target, s: State, p: Program, seed: Machine, tri: Triangle
             y += 16
         }
     }
-    if y >= tri.top { return true }
+    if y >= tri.top { return .Done }
     let tail = tri
     tail.bottom = std.num.max(y,tri.bottom)
     let m = Machine { r:seed.r.clone() }
     rows(mut t,s,p,mut m,tail,tex,mut fuel,0)
 }
 
-priv fn rows(mut t: Target, s: State, p: Program, mut m: Machine, tri: Triangle, tex: Textures, mut fuel: i64, origin: u32) -> bool {
+priv fn rows(mut t: Target, s: State, p: Program, mut m: Machine, tri: Triangle, tex: Textures, mut fuel: i64, origin: u32) -> DrawStop {
     let a = tri.a
     let b = tri.b
     let c = tri.c
@@ -219,7 +222,7 @@ priv fn rows(mut t: Target, s: State, p: Program, mut m: Machine, tri: Triangle,
     while ty < top.to_u32() {
         let tx = tile_x
         while tx < right.to_u32() {
-            if s.until != 0 && std.perf.now_ns() >= s.until { return false }
+            if s.until != 0 && std.perf.now_ns() >= s.until { return .Deadline }
             let ymax = std.num.min(ty+16,top.to_u32())
             let xmax = std.num.min(tx+16,right.to_u32())
             let iy = ty
@@ -243,7 +246,7 @@ priv fn rows(mut t: Target, s: State, p: Program, mut m: Machine, tri: Triangle,
                             (zc[j] > 0.0 || (ab && zc[j] == 0.0)) { mask |= 1 << j }
                     }
                     fuel -= 4
-                    if fuel < 0 { return false }
+                    if fuel < 0 { return .Fuel }
                     if mask != 0 {
                         let z = (ea*splat(a.z)+eb*splat(b.z)+ec*splat(c.z))*inv+splat(slope)
                         let u = ea*splat(a.w)
@@ -267,7 +270,7 @@ priv fn rows(mut t: Target, s: State, p: Program, mut m: Machine, tri: Triangle,
                                 m.r[item.fs+k] = (u*splat(a.v[l])+v*splat(b.v[l])+w*splat(c.v[l]))/d
                             }
                         }
-                        if !run(mut m,p.fragment,tex,mut fuel) { return false }
+                        if !run(mut m,p.fragment,tex,mut fuel) { return .Fuel }
                         let out = p.fragment.output
                         let rz = m.r[17].to_array()
                         let kill = m.r[10].to_array()
@@ -289,7 +292,7 @@ priv fn rows(mut t: Target, s: State, p: Program, mut m: Machine, tri: Triangle,
         }
         ty += 16
     }
-    true
+    .Done
 }
 priv fn distance(v: Vertex, plane: u32) -> f32 {
     match plane {
@@ -308,7 +311,7 @@ priv fn lerp(a: Vertex, b: Vertex, t: f32, n: u32) -> Vertex {
     v
 }
 priv fn clipped(mut t: Target, s: State, p: Program, mut m: Machine, a: Vertex, b: Vertex, c: Vertex, tex: Textures, mut fuel: i64,
-    shade: (mut Target,State,Program,mut Machine,Triangle,Textures,mut i64) -> bool) -> bool {
+    shade: (mut Target,State,Program,mut Machine,Triangle,Textures,mut i64) -> DrawStop) -> DrawStop {
     flatten(mut m,p,c)
     let input = [Vertex {};12]
     let output = [Vertex {};12]
@@ -324,30 +327,30 @@ priv fn clipped(mut t: Target, s: State, p: Program, mut m: Machine, a: Vertex, 
             let v = input[i]
             let e = distance(v,plane)
             if (e >= 0.0) != (d >= 0.0) {
-                if k >= 12 { return true }
+                if k >= 12 { return .Done }
                 output[k] = lerp(last,v,d/(d-e),p.components)
                 k += 1
             }
             if e >= 0.0 {
-                if k >= 12 { return true }
+                if k >= 12 { return .Done }
                 output[k] = v
                 k += 1
             }
             last = v
             d = e
         }
-        if k < 3 { return true }
+        if k < 3 { return .Done }
         n = k
         for j in 0u32..n { input[j] = output[j] }
     }
     let first = screen(input[0],s)
     for i in 2u32..n {
-        if !triangle(mut t,s,p,mut m,first,screen(input[i-1],s),screen(input[i],s),tex,mut fuel,shade) { return false }
+        match triangle(mut t,s,p,mut m,first,screen(input[i-1],s),screen(input[i],s),tex,mut fuel,shade) { .Done => {}, stop => return stop }
     }
-    true
+    .Done
 }
 priv fn draw(mut t: Target, s: State, p: Program, src: Source, buffers: [Buffer], tex: Textures, mut output: Stream, mut fuel: i64,
-    shade: (mut Target,State,Program,mut Machine,Triangle,Textures,mut i64) -> bool) -> u32 {
+    shade: (mut Target,State,Program,mut Machine,Triangle,Textures,mut i64) -> DrawStop) -> u32 {
     if !p.linked || p.vertex.seed.len() < 21 || p.fragment.seed.len() < 21 { return 1282 }
     if !t.color.is_empty() || !t.fp.is_empty() {
         // Integers for an integer target, floats for others.
@@ -370,7 +373,7 @@ priv fn draw(mut t: Target, s: State, p: Program, src: Source, buffers: [Buffer]
     if !s.discard { t.dirty = true }
     for instance in 0u32..src.instances {
         for j in 0u32..src.count {
-            if j%256 == 0 && s.until != 0 && std.perf.now_ns() >= s.until { return 1285 }
+            if j%256 == 0 && s.until != 0 && std.perf.now_ns() >= s.until { return 1286 }
             let id = if src.index != 0 {
                 bits(buffers[src.vao.index].data,src.first.to_u64()+(j*src.index).to_u64(),src.index)
             } else { src.first+j }
@@ -381,24 +384,24 @@ priv fn draw(mut t: Target, s: State, p: Program, src: Source, buffers: [Buffer]
             let c = vertex(vm,p)
             if src.mode < 4 {
                 if src.mode == 0 {
-                    if !segment(mut t,s,p,mut fm,c,c,true,tex,mut fuel,shade) { return 1285 }
+                    match segment(mut t,s,p,mut fm,c,c,true,tex,mut fuel,shade) { .Done => {}, .Fuel => return 1285, .Deadline => return 1286 }
                 } else {
                     if j == 0 { a = c }
                     if j > 0 && (src.mode != 1 || j%2 != 0) {
-                        if !segment(mut t,s,p,mut fm,b,c,false,tex,mut fuel,shade) { return 1285 }
+                        match segment(mut t,s,p,mut fm,b,c,false,tex,mut fuel,shade) { .Done => {}, .Fuel => return 1285, .Deadline => return 1286 }
                     }
                     if src.mode == 2 && j > 0 && j+1 == src.count {
-                        if !segment(mut t,s,p,mut fm,c,a,false,tex,mut fuel,shade) { return 1285 }
+                        match segment(mut t,s,p,mut fm,c,a,false,tex,mut fuel,shade) { .Done => {}, .Fuel => return 1285, .Deadline => return 1286 }
                     }
                     b = c
                 }
             } else if src.mode == 4 {
                 if j%3 == 0 { a = c } else if j%3 == 1 { b = c }
-                else if !clipped(mut t,s,p,mut fm,a,b,c,tex,mut fuel,shade) { return 1285 }
+                else { match clipped(mut t,s,p,mut fm,a,b,c,tex,mut fuel,shade) { .Done => {}, .Fuel => return 1285, .Deadline => return 1286 } }
             } else if src.mode == 5 || src.mode == 6 {
                 if j >= 2 {
                     let swap = src.mode == 5 && j%2 != 0
-                    if !clipped(mut t,s,p,mut fm,if swap { b } else { a },if swap { a } else { b },c,tex,mut fuel,shade) { return 1285 }
+                    match clipped(mut t,s,p,mut fm,if swap { b } else { a },if swap { a } else { b },c,tex,mut fuel,shade) { .Done => {}, .Fuel => return 1285, .Deadline => return 1286 }
                 }
                 if j == 0 { a = c } else if src.mode == 5 { a = b }
                 b = c
@@ -420,14 +423,14 @@ priv fn flatten(mut m: Machine, p: Program, last: Vertex) {
 /// They share the fragment quad and depth / stencil / blend pipeline but are
 /// not subject to polygon culling or offset.
 priv fn segment(mut t: Target, state: State, p: Program, mut m: Machine, first: Vertex, last: Vertex, point: bool, tex: Textures, mut fuel: i64,
-    shade: (mut Target,State,Program,mut Machine,Triangle,Textures,mut i64) -> bool) -> bool {
+    shade: (mut Target,State,Program,mut Machine,Triangle,Textures,mut i64) -> DrawStop) -> DrawStop {
     let a = first
     let b = last
     flatten(mut m,p,last)
     for plane in 0u32..6 {
         let u = distance(a,plane)
         let v = distance(b,plane)
-        if u < 0.0 && v < 0.0 { return true }
+        if u < 0.0 && v < 0.0 { return .Done }
         if u < 0.0 { a = lerp(a,b,u/(u-v),p.components) }
         else if v < 0.0 { b = lerp(a,b,u/(u-v),p.components) }
     }
@@ -455,7 +458,7 @@ priv fn segment(mut t: Target, state: State, p: Program, mut m: Machine, first: 
         let dx = b.x-a.x
         let dy = b.y-a.y
         let length = (dx*dx+dy*dy).sqrt()
-        if length == 0.0 { return true }
+        if length == 0.0 { return .Done }
         let x = dy*0.5/length
         let y = -dx*0.5/length
         a.x += x
@@ -467,6 +470,6 @@ priv fn segment(mut t: Target, state: State, p: Program, mut m: Machine, first: 
         d.x -= x
         d.y -= y
     }
-    triangle(mut t,s,p,mut m,a,b,c,tex,mut fuel,shade) && triangle(mut t,s,p,mut m,a,c,d,tex,mut fuel,shade)
+    match triangle(mut t,s,p,mut m,a,b,c,tex,mut fuel,shade) { .Done => triangle(mut t,s,p,mut m,a,c,d,tex,mut fuel,shade), stop => stop }
 }
 

@@ -20,7 +20,6 @@ pub fn Animation.trace(a: Animation, mut m: Trace) {
     m.value(a.timeline)
 }
 priv fn state_error(mut rt: js.Runtime, e: AnimError) -> js.Throw { dom_error(mut rt, e.name, e.message) }
-
 // -- Timelines --------------------------------------------------------------------------------------------
 
 pub fn DocumentTimeline_new(mut rt: js.Runtime, options: DocumentTimelineOptions) -> Handle {
@@ -34,7 +33,7 @@ pub fn AnimationTimeline_current_time(mut rt: js.Runtime, this: Handle) -> js.Va
         let .Some(t) = scroll_progress(rt.host, spec) else { return js.NULL }
         return scroll_percent(mut rt, t)
     }
-    js.Value.num(rt.host.cssom.clock - rt.host.slots.animation_timeline.at[this.ix].origin)
+    js.Value.num(document_clock(rt.host, rt.host.cssom.clock) - rt.host.slots.animation_timeline.at[this.ix].origin)
 }
 pub fn Document_timeline(mut rt: js.Runtime, this: base.NodeId) -> Handle {
     let _ = this
@@ -411,13 +410,13 @@ pub fn Animation_set_timeline(mut rt: js.Runtime, this: Handle, v: js.Value) {
 pub fn Animation_start_time(mut rt: js.Runtime, this: Handle) -> Option<f64> {
     let a = aid(rt, this)
     styled(mut rt, a)
-    rt.host.cssom.anims[a].start
+    rt.host.cssom.anims[a].start.map({ move t => if rt.host.cssom.anims[a].scroll.is_some() { t } else { document_clock(rt.host, t) } })
 }
 pub fn Animation_set_start_time(mut rt: js.Runtime, this: Handle, v: Option<f64>) {
     let a = aid(rt, this)
     styled(mut rt, a)
     rt.host.cssom.anims[a].ruled = true
-    anim_set_start(mut rt.host, a, v)
+    anim_set_start(mut rt.host, a, v.map({ move t => if rt.host.cssom.anims[a].scroll.is_some() { t } else { scheduler_clock(rt.host, t) } }))
     flush_notes(mut rt)
 }
 pub fn Animation_current_time(mut rt: js.Runtime, this: Handle) -> js.Value {

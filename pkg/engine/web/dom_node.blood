@@ -159,7 +159,7 @@ pub fn Node_normalize(mut rt: js.Runtime, this: base.NodeId) fails { js.Throw } 
         while c.is_some() && rt.host.doc.nodes[c.ix].kind is .Text {
             let data = rt.host.doc.nodes[c.ix].text.clone()
             if !data.is_empty() {
-                replace_data(mut rt, at, len, 0, data)?
+                append_text(mut rt, at, data)
                 if rt.host.dom.live_ranges > 0 { ranges_merge(mut rt, c, at, len) }
                 len += units(data)
             }
@@ -483,8 +483,7 @@ pub fn CharacterData_substring_data(mut rt: js.Runtime, this: base.NodeId, offse
     units_slice(rt.host.doc.nodes[this.ix].text, offset, offset + std.num.min(count, len - offset))
 }
 pub fn CharacterData_append_data(mut rt: js.Runtime, this: base.NodeId, data: str) fails { js.Throw } {
-    let len = units(rt.host.doc.nodes[this.ix].text)
-    replace_data(mut rt, this, len, 0, data)?
+    append_text(mut rt, this, data)
 }
 pub fn CharacterData_insert_data(mut rt: js.Runtime, this: base.NodeId, offset: u32, data: str) fails { js.Throw } { replace_data(mut rt, this, offset, 0, data)? }
 pub fn CharacterData_delete_data(mut rt: js.Runtime, this: base.NodeId, offset: u32, count: u32) fails { js.Throw } { replace_data(mut rt, this, offset, count, "")? }

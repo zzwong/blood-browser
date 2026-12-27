@@ -63,3 +63,44 @@ priv fn mouse_caret(mut rt: js.Runtime, node: base.NodeId, detail: i32) {
     while right < value.len() && !is_space(value.byte(right)) { right += 1 }
     edit_set(mut rt.host, node, html_units(value[..left]), html_units(value[..right]))
 }
+
+/// The layout box of a replaced control has no child lines. Use the same
+/// text and wrapping as the editor when reading or restoring its scroll range.
+priv fn measure_control_scroll(mut h: Host, n: base.NodeId) {
+    if !h.doc.is_element(n, base.atom.TEXTAREA) {
+        let _ = input_line(mut h, n, .None)
+        return
+    }
+    if n.ix >= h.view.tree.of_node.len() { return }
+    let b = h.view.tree.of_node[n.ix]
+    if b >= h.view.tree.boxes.len() { return }
+    let box = h.view.tree.boxes[b]
+    if box.style >= h.view.styles.pool.len() { return }
+    let text = h.view.styles.pool[box.style].text
+    if text >= h.view.styles.texts.len() { return }
+    // Font metrics are local CSS pixels, the box is in zoomed coordinates.
+    let ts = h.view.styles.texts[text].clone()
+    let width = (box.client_width() - box.padding.l - box.padding.r) / ts.zoom
+    let size = textarea_size(mut h, n, ts, width)
+    // The dirty value may need a face the initial layout never saw.
+    for _i in 0..3 {
+        if !h.load_missing_fonts() { break }
+        size = textarea_size(mut h, n, ts, width)
+    }
+    h.view.tree.boxes[b].scroll_h = std.f32.max(box.h - box.border.t - box.border.b, size.h * ts.zoom + box.padding.t + box.padding.b)
+    h.view.tree.boxes[b].scroll_w = std.f32.max(box.client_width(), size.w * ts.zoom + box.padding.l)
+}
+
+priv fn textarea_size(mut h: Host, n: base.NodeId, ts: css.TextStyle, width: f32) -> base.Size {
+    let ix = h.html_api.fields.get(html_key(h, n)) ?? NO_SLOT
+    let dirty = ix < h.html_api.data.len() && h.html_api.data[ix].dirty
+    let value: view str = if dirty { h.html_api.data[ix].value } else { html_lf(child_text(h.doc, n)) }
+    let placeholder = if value.is_empty() { html_lf(base.own(ha(h.doc, n, "placeholder"))) } else { "" }
+    let label: view str = if value.is_empty() { placeholder } else { value }
+    // A placeholder is ordinary text, with no caret after its last newline.
+    let len = if value.is_empty() && label.ends_with("\n") { label.len() - 1 } else { label.len() }
+    let wrap = lower(ha(h.doc, n, "wrap")) != "off"
+    // Bound the text shaped for one read, as for a single-line input.
+    let end = label.floor_char_boundary(std.num.min(len, 1048576))
+    paint.editor_size(mut h.db, ts, label[..end], width, wrap)
+}
